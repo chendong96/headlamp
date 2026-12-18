@@ -597,4 +597,36 @@ func TestService_PresetAndUserPersistence(t *testing.T) {
 	taskJSON, err := json.Marshal(createdTask)
 	require.NoError(t, err)
 	require.Contains(t, string(taskJSON), `"logs":[]`)
+
+	// Persist a completed task and a running task, then reload Service to verify persistence
+	// and automatic interruption marking on restart.
+	svc2.AppendLog(createdTask.ID, "build completed")
+	svc2.UpdateTask(createdTask.ID, func(tk *TaskRecord) {
+		tk.Status = TaskStatusSucceeded
+		tk.Step = "completed"
+	})
+	runningTask := svc2.CreateTask(TaskRequest{
+		Engine:       EngineKaniko,
+		Mode:         ModeBuildAndDeploy,
+		ArtifactType: ArtifactJAR,
+	}, "in-flight.jar", "harbor.local/apps/in-flight:v1")
+	svc2.UpdateTask(runningTask.ID, func(tk *TaskRecord) {
+		tk.Status = TaskStatusRunning
+		tk.Step = "building"
+	})
+
+	svc3, err := NewService(presetFile, dataDir, "")
+	require.NoError(t, err)
+
+	reloadedDone, ok := svc3.GetTask(createdTask.ID)
+	require.True(t, ok)
+	require.Equal(t, TaskStatusSucceeded, reloadedDone.Status)
+	require.Len(t, reloadedDone.Logs, 1)
+	require.Contains(t, reloadedDone.Logs[0], "build completed")
+
+	reloadedRunning, ok := svc3.GetTask(runningTask.ID)
+	require.True(t, ok)
+	require.Equal(t, TaskStatusFailed, reloadedRunning.Status)
+	require.Equal(t, "interrupted", reloadedRunning.Step)
+	require.NotNil(t, reloadedRunning.FinishedAt)
 }

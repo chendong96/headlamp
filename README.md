@@ -117,14 +117,103 @@ kubectl -n kube-system create secret docker-registry harbor-regcred \
    - **`imagePullSecrets`**：若仓库需要认证，取消 `harbor-regcred` 注释
    - **`Service`**：默认 `NodePort`（`30080`），可按需改端口或改 `ClusterIP` 配合 Ingress
    - **`args`**：已内置 `-in-cluster`、`-session-ttl=86400`（24 小时会话）、`-enable-dynamic-clusters`、内网网段/端口白名单、`-devops-data-dir=/headlamp/devops-data` 与 `-devops-context-url`，按需收敛网段或增减参数
-   - **可选持久化（PVC）**：若希望 Pod 重启后保留页面配置的 Harbor 仓库与基础镜像，先创建 PVC `headlamp-devops-data` 并取消 YAML 底部 `volumeMounts` / `volumes` 对应注释（也可将 [devops-preset.example.json](./deploy/in-cluster-external-clusters/devops-preset.example.json) 创建成 Secret 挂载预置配置）
 
-3. 应用部署清单并确认 Pod 就绪：
+3. **（推荐）配置 PVC 持久化 DevOps 配置与构建发版记录**（不挂 PVC 也能运行，但 Pod 重建后页面上手动配的 Harbor 与历史构建记录会丢失）：
+
+   - **① 查看集群是否已有 StorageClass**：
+     ```bash
+     kubectl get storageclass
+     ```
+   - **② 创建 PVC（按集群情况二选一）**：
+     - **情况 A：集群已有 StorageClass（如 NFS / Ceph / Longhorn / 云盘，推荐）**
+       ```bash
+       kubectl apply -f - <<EOF
+       apiVersion: v1
+       kind: PersistentVolumeClaim
+       metadata:
+         name: headlamp-devops-data
+         namespace: kube-system
+       spec:
+         accessModes:
+           - ReadWriteOnce
+         # 若集群没有标记 (default) 的默认 StorageClass，取消下一行注释并改为 kubectl get sc 看到的名称
+         # storageClassName: nfs-client
+         resources:
+           requests:
+             storage: 1Gi
+       EOF
+       ```
+     - **情况 B：集群没有 StorageClass（内网测试/单机集群，用 `hostPath` 静态 PV + PVC）**
+       先在调度节点创建目录并授权给 Headlamp 容器运行用户（UID `100` / GID `101`）：
+       ```bash
+       mkdir -p /data/headlamp-devops && chown -R 100:101 /data/headlamp-devops
+       ```
+       再创建静态 PV 与 PVC（`persistentVolumeReclaimPolicy: Retain` 可避免误删 PVC 时丢失数据）：
+       ```bash
+       kubectl apply -f - <<EOF
+       apiVersion: v1
+       kind: PersistentVolume
+       metadata:
+         name: headlamp-devops-pv
+       spec:
+         capacity:
+           storage: 1Gi
+         accessModes:
+           - ReadWriteOnce
+         persistentVolumeReclaimPolicy: Retain
+         storageClassName: manual
+         hostPath:
+           path: /data/headlamp-devops
+           type: DirectoryOrCreate
+       ---
+       apiVersion: v1
+       kind: PersistentVolumeClaim
+       metadata:
+         name: headlamp-devops-data
+         namespace: kube-system
+       spec:
+         storageClassName: manual
+         accessModes:
+           - ReadWriteOnce
+         resources:
+           requests:
+             storage: 1Gi
+       EOF
+       ```
+       > 注意：多节点集群使用 `hostPath` 时，建议在 Deployment 中通过 `nodeSelector` 或 `nodeName` 将 Headlamp 固定到建了该目录的节点。
+   - **③ 确认 PVC 已创建**：
+     ```bash
+     kubectl -n kube-system get pvc headlamp-devops-data
+     ```
+     正常应显示 `Bound`（若 StorageClass 为 `WaitForFirstConsumer`，会在下方 Deployment 启动后自动变为 `Bound`）。
+   - **④ 在 [headlamp-external-clusters.yaml](./deploy/in-cluster-external-clusters/headlamp-external-clusters.yaml) 中打开 `devops-data` 挂载**（取消对应注释，仅保留 `devops-data` 项即可）：
+     ```yaml
+     # 在 containers[0] 下：
+     volumeMounts:
+       - name: devops-data
+         mountPath: /headlamp/devops-data
+
+     # 在 spec.template.spec 下（与 containers 同级）：
+     volumes:
+       - name: devops-data
+         persistentVolumeClaim:
+           claimName: headlamp-devops-data
+     ```
+     （如需同时通过 Secret 预置只读 Harbor 配置，可参考 [devops-preset.example.json](./deploy/in-cluster-external-clusters/devops-preset.example.json) 创建 `headlamp-devops-preset` Secret 并一并取消 `devops-preset` 注释。）
+
+4. 应用部署清单并确认 Pod 就绪：
 
 ```bash
 kubectl apply -f deploy/in-cluster-external-clusters/headlamp-external-clusters.yaml
-kubectl -n kube-system get pods,svc -l app.kubernetes.io/name=headlamp
+kubectl -n kube-system get pods,svc,pvc -l app.kubernetes.io/name=headlamp
 ```
+
+   （可选）验证 PVC 持久化是否生效：在页面配好 Harbor 后执行：
+   ```bash
+   kubectl -n kube-system exec deploy/headlamp -- ls -la /headlamp/devops-data
+   kubectl -n kube-system rollout restart deployment/headlamp
+   ```
+   重启后刷新 DevOps 页面，已配置的 Harbor、基础镜像以及构建与发版记录（含日志）应依然保留。
 
 > 如需使用 Helm Chart（`./charts/headlamp`）部署或通过 Secret 挂载外部集群 kubeconfig，详见 [deploy/in-cluster-external-clusters/README.md](./deploy/in-cluster-external-clusters/README.md)。
 
@@ -166,7 +255,7 @@ npm start
 #### 权限与数据存储说明
 
 - **RBAC 权限**：Headlamp Pod 自身无需绑定 `cluster-admin`；所有集群操作、DevOps Kaniko 构建与 Deployment/Service 发版均使用当前登录用户的 K8s Token / kubeconfig 权限执行。
-- **数据存储**：平台不依赖外部数据库。页面配置的仓库与基础镜像保存在 `-devops-data-dir/devops-state.json`（挂载 PVC 后 Pod 重启不丢失；删除 PVC 不影响已推送的 Harbor 镜像与已部署的 K8s 工作负载）；构建与发版任务记录及实时日志当前保存在进程内存中（最多保留最近 100 条）。
+- **数据存储**：平台不依赖外部数据库。页面配置的仓库与基础镜像保存在 `-devops-data-dir/devops-state.json`，构建与发版记录及日志保存在 `-devops-data-dir/devops-tasks.json`（保留最近 100 条；重启时未完成的任务自动标记为中断）。挂载 PVC 到 `-devops-data-dir` 后，Pod 重启或升级均不丢失配置与历史记录；误删 PVC 不会影响已推送的 Harbor 镜像与已部署的 K8s 工作负载。
 
 ### Access and permissions
 

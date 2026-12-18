@@ -56,8 +56,9 @@ type Service struct {
 	dataDir  string
 	userData persistedState
 
-	tasks     map[string]*TaskRecord
-	taskOrder []string
+	tasks        map[string]*TaskRecord
+	taskOrder    []string
+	lastTaskSave time.Time
 
 	contexts map[string]ContextBlob
 }
@@ -121,6 +122,9 @@ func NewService(presetFile, dataDir, contextServerURL string) (*Service, error) 
 		if err := s.loadUserData(); err != nil {
 			return nil, err
 		}
+		if err := s.loadTasks(); err != nil {
+			return nil, err
+		}
 	}
 
 	return s, nil
@@ -131,6 +135,104 @@ func (s *Service) stateFilePath() string {
 		return ""
 	}
 	return filepath.Join(s.dataDir, "devops-state.json")
+}
+
+func (s *Service) tasksFilePath() string {
+	if s.dataDir == "" {
+		return ""
+	}
+	return filepath.Join(s.dataDir, "devops-tasks.json")
+}
+
+func (s *Service) loadTasks() error {
+	path := s.tasksFilePath()
+	if path == "" {
+		return nil
+	}
+
+	raw, err := os.ReadFile(path) //nolint:gosec // internal persistence path
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("reading devops tasks: %w", err)
+	}
+
+	var stored []*TaskRecord
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return fmt.Errorf("parsing devops tasks: %w", err)
+	}
+
+	sort.Slice(stored, func(i, j int) bool {
+		return stored[i].CreatedAt.Before(stored[j].CreatedAt)
+	})
+	if len(stored) > maxStoredTasks {
+		stored = stored[len(stored)-maxStoredTasks:]
+	}
+
+	now := time.Now().UTC()
+	interrupted := false
+	for _, t := range stored {
+		if t == nil || t.ID == "" {
+			continue
+		}
+		if t.Logs == nil {
+			t.Logs = []string{}
+		}
+		if t.Status == TaskStatusPending || t.Status == TaskStatusRunning {
+			t.Status = TaskStatusFailed
+			t.Step = "interrupted"
+			t.Error = "服务重启，任务已中断"
+			t.FinishedAt = &now
+			t.UpdatedAt = now
+			if len(t.Logs) < maxLogsPerTask {
+				t.Logs = append(t.Logs, fmt.Sprintf("[%s] 服务重启，未完成的任务已标记为中断", now.Format("15:04:05")))
+			}
+			interrupted = true
+		}
+		s.tasks[t.ID] = t
+		s.taskOrder = append(s.taskOrder, t.ID)
+	}
+
+	if interrupted {
+		_ = s.saveTasksLocked()
+	}
+
+	return nil
+}
+
+func (s *Service) saveTasksLocked() error {
+	path := s.tasksFilePath()
+	if path == "" {
+		return nil
+	}
+
+	if err := os.MkdirAll(s.dataDir, 0o700); err != nil {
+		return fmt.Errorf("creating devops data dir: %w", err)
+	}
+
+	list := make([]*TaskRecord, 0, len(s.taskOrder))
+	for _, id := range s.taskOrder {
+		if t, ok := s.tasks[id]; ok {
+			list = append(list, cloneTask(t))
+		}
+	}
+
+	raw, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return fmt.Errorf("writing devops tasks: %w", err)
+	}
+
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	s.lastTaskSave = time.Now()
+	return nil
 }
 
 func (s *Service) loadUserData() error {
@@ -406,6 +508,7 @@ func (s *Service) CreateTask(req TaskRequest, artifactName, targetImage string) 
 		s.taskOrder = s.taskOrder[1:]
 		delete(s.tasks, oldest)
 	}
+	_ = s.saveTasksLocked()
 
 	return cloneTask(rec)
 }
@@ -425,6 +528,9 @@ func (s *Service) AppendLog(taskID, format string, args ...any) {
 		t.Logs = append(t.Logs, line)
 	}
 	t.UpdatedAt = time.Now().UTC()
+	if time.Since(s.lastTaskSave) >= time.Second {
+		_ = s.saveTasksLocked()
+	}
 }
 
 // UpdateTask applies an atomic update to a task record.
@@ -438,6 +544,7 @@ func (s *Service) UpdateTask(taskID string, fn func(t *TaskRecord)) {
 	}
 	fn(t)
 	t.UpdatedAt = time.Now().UTC()
+	_ = s.saveTasksLocked()
 }
 
 // GetTask returns a snapshot of a single task.
