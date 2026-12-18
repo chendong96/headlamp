@@ -1,14 +1,14 @@
-# Headlamp 纯 Kubernetes YAML 部署清单（集群内模式 + 支持导入外部 K8s 集群）
-# 基于官方镜像 ghcr.io/headlamp-k8s/headlamp:v0.46.0（与 charts/headlamp/Chart.yaml 一致）
+# Headlamp 纯 Kubernetes YAML 部署清单（集群内模式 + 外部集群导入 + DevOps 镜像构建与发版）
 #
-# 部署命令：
-#   kubectl apply -f deploy/in-cluster-external-clusters/headlamp-external-clusters.yaml
+# 使用步骤：
+# 1. 将下方 image 替换为你构建并推送到私有镜像仓库的镜像地址；
+# 2. 若镜像仓库项目为私有，先在 kube-system 创建 docker-registry Secret（harbor-regcred）并取消 imagePullSecrets 注释；
+# 3. 按需调整 Service 的 nodePort（30000-32767）与 args 中的内网网段/端口白名单；
+# 4. 执行：kubectl apply -f deploy/in-cluster-external-clusters/headlamp-external-clusters.yaml
 #
 # 安全说明：
 # - Headlamp Pod 的 ServiceAccount 默认不绑定 cluster-admin；用户在前端使用各自的 Token/OIDC 登录，
-#   实际操作权限完全受目标集群 RBAC 约束。
-# - 外部集群通过原生 UI（Add Cluster -> Load from KubeConfig）动态导入；
-#   如需由运维通过 Secret 统一预置外部 kubeconfig，取消下方注释块即可。
+#   K8s 资源管理与 DevOps 构建/发版均使用当前登录用户自身权限（RBAC）。
 
 apiVersion: v1
 kind: ServiceAccount
@@ -24,11 +24,13 @@ metadata:
   labels:
     app.kubernetes.io/name: headlamp
 spec:
-  type: ClusterIP
+  # 默认使用 NodePort 便于直接通过节点 IP 访问；如走 Ingress 可改为 ClusterIP 并删掉 nodePort
+  type: NodePort
   ports:
     - name: http
       port: 80
       targetPort: http
+      nodePort: 30080
       protocol: TCP
   selector:
     app.kubernetes.io/name: headlamp
@@ -52,11 +54,15 @@ spec:
     spec:
       serviceAccountName: headlamp
       automountServiceAccountToken: true
+      # 若私有镜像仓库需要认证，创建 harbor-regcred Secret 后取消下方注释：
+      # imagePullSecrets:
+      #   - name: harbor-regcred
       securityContext:
         fsGroup: 101
       containers:
         - name: headlamp
-          image: ghcr.io/headlamp-k8s/headlamp:v0.46.0
+          # 替换为你的自建镜像地址，例如：192.168.1.10:10443/cicd/headlamp:v1.0.0
+          image: <registry>/<project>/headlamp:v1.0.0
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true
@@ -72,14 +78,22 @@ spec:
           args:
             - "-in-cluster"
             - "-in-cluster-context-name=main"
+            # 浏览器登录会话有效期：24 小时（86400 秒）
             - "-session-ttl=86400"
             - "-plugins-dir=/headlamp/plugins"
+            # 开启页面动态导入外部集群
             - "-enable-dynamic-clusters"
-            # 允许动态导入内网外部集群（生产环境建议收敛到实际 API Server 网段）
+            # 放行内网外部集群网段（生产环境建议收敛到实际 API Server 网段）
             - "-dynamic-cluster-allowed-networks=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-            # 允许 443/6443 以外的外部集群 API Server 端口
+            # 放行 443/6443 以外的外部集群 API Server 端口
             - "-dynamic-cluster-allowed-ports=8443,30000-32767"
-            # 如需同时挂载运维预置的外部 kubeconfig Secret，取消下方 args、volumeMounts、volumes 注释：
+            # DevOps 页面配置的仓库与基础镜像持久化目录（挂载下方 PVC 后 Pod 重启不丢失）
+            - "-devops-data-dir=/headlamp/devops-data"
+            # 集群内 Kaniko 大包拉取地址（可选；不填也会自动通过 K8s API 流式上传）
+            - "-devops-context-url=http://headlamp.kube-system.svc.cluster.local"
+            # 可选：挂载预置 DevOps 配置 Secret（参考 devops-preset.example.json）
+            # - "-devops-config=/headlamp/devops-config/preset.json"
+            # 可选：挂载运维预置的外部 kubeconfig Secret
             # - "-kubeconfig=/headlamp/kubeconfigs/config"
           ports:
             - name: http
@@ -101,11 +115,24 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 3
+          # 可选：取消下方注释将 PVC / Secret 挂载到容器
           # volumeMounts:
+          #   - name: devops-data
+          #     mountPath: /headlamp/devops-data
+          #   - name: devops-preset
+          #     mountPath: /headlamp/devops-config
+          #     readOnly: true
           #   - name: external-kubeconfigs
           #     mountPath: /headlamp/kubeconfigs
           #     readOnly: true
       # volumes:
+      #   - name: devops-data
+      #     persistentVolumeClaim:
+      #       claimName: headlamp-devops-data
+      #   - name: devops-preset
+      #     secret:
+      #       secretName: headlamp-devops-preset
+      #       defaultMode: 0440
       #   - name: external-kubeconfigs
       #     secret:
       #       secretName: headlamp-external-kubeconfigs

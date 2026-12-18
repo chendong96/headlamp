@@ -1,0 +1,39 @@
+# 兼容旧版 docker build（无需 buildx / BuildKit），内置国内镜像源，直接构建包含 DevOps 与 Web 外部集群导入的 Headlamp 镜像。
+# 在仓库根目录执行：
+#   docker build --network=host -t <registry>/<project>/headlamp:v1.0.0 -f deploy/in-cluster-external-clusters/Dockerfile.legacy .
+#   docker push <registry>/<project>/headlamp:v1.0.0
+
+FROM docker.m.daocloud.io/library/golang:1.26.11 AS backend-build
+WORKDIR /headlamp
+ENV GOPATH=/go \
+    GOPROXY=https://mirrors.aliyun.com/goproxy/,https://goproxy.io,direct \
+    GO111MODULE=on \
+    CGO_ENABLED=0 \
+    GOOS=linux
+
+COPY ./backend/go.mod ./backend/go.sum /headlamp/backend/
+RUN cd ./backend && go mod download
+
+COPY ./backend /headlamp/backend
+RUN cd ./backend && go build -trimpath -o ./headlamp-server ./cmd/
+
+FROM docker.m.daocloud.io/library/node:22 AS frontend-build
+WORKDIR /headlamp
+COPY ./frontend/package.json ./frontend/package-lock.json /headlamp/frontend/
+RUN cd ./frontend && npm config set registry https://registry.npmmirror.com && npm ci --only=prod
+
+COPY ./app /headlamp/app
+COPY ./frontend /headlamp/frontend
+RUN cd ./frontend && PUBLIC_URL=/ npm run build
+
+FROM docker.m.daocloud.io/library/alpine:3.25.0 AS final
+RUN addgroup -S headlamp && adduser -S headlamp -G headlamp
+WORKDIR /headlamp
+COPY --from=backend-build /headlamp/backend/headlamp-server /headlamp/headlamp-server
+COPY --from=frontend-build /headlamp/frontend/build /headlamp/frontend
+RUN mkdir -p /headlamp/plugins /headlamp/static-plugins /headlamp/devops-data \
+    && chown -R headlamp:headlamp /headlamp
+USER headlamp
+EXPOSE 4466
+ENV HEADLAMP_STATIC_PLUGINS_DIR=/headlamp/static-plugins
+ENTRYPOINT ["/headlamp/headlamp-server", "-html-static-dir", "/headlamp/frontend", "-plugins-dir", "/headlamp/plugins"]

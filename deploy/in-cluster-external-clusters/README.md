@@ -1,18 +1,39 @@
-# Headlamp 集群内部署与外部 K8s 集群导入指南
+# Headlamp 集群内部署、外部集群导入与 DevOps 指南
 
-本目录提供基于官方 Headlamp 原生能力的 **K8s 集群内部署（Helm / YAML）** 配置，在不魔改源码的前提下同时支持：
+本目录提供针对**内网环境**的镜像构建文件（[`Dockerfile.legacy`](./Dockerfile.legacy)）与 **K8s 集群内部署（纯 YAML / Helm）** 配置，同时支持：
 
 1. **保留宿主 K8s 集群管理**（`-in-cluster`，上下文名 `main`）
 2. **页面动态导入外部集群**（`-enable-dynamic-clusters`，浏览器侧无状态保存、按用户隔离）
 3. **运维统一挂载外部集群 kubeconfig**（`-kubeconfig` + K8s `Secret`，支持热更新）
+4. **内网 DevOps 镜像构建与发版**（纯 Go OCI 与 K8s Kaniko Job 双引擎、Harbor 项目/镜像在线浏览、Deployment/Service 发版）
 
-> 所有命令默认在仓库根目录执行。
+> 所有命令默认在仓库根目录执行。部署本仓库增强版时需先用 [`Dockerfile.legacy`](./Dockerfile.legacy) 构建并推送镜像到你的私有仓库，再修改清单中的镜像地址。
 
-## 一、部署方式
+## 一、构建镜像并推送到私有仓库
 
-### 方式 A：Helm 部署 + 页面动态导入外部集群（推荐）
+```bash
+docker login <registry>
+docker build --network=host \
+  --build-arg http_proxy=$http_proxy \
+  --build-arg https_proxy=$https_proxy \
+  -t <registry>/<project>/headlamp:v1.0.0 \
+  -f deploy/in-cluster-external-clusters/Dockerfile.legacy .
+docker push <registry>/<project>/headlamp:v1.0.0
+```
 
-直接使用仓库内的官方 Helm Chart [`charts/headlamp`](../../charts/headlamp) 和 [`values-dynamic-clusters.yaml`](./values-dynamic-clusters.yaml)：
+## 二、部署方式
+
+### 方式 A：纯 Kubernetes YAML 部署（最便捷，推荐）
+
+修改 [`headlamp-external-clusters.yaml`](./headlamp-external-clusters.yaml) 中的 `image`、`imagePullSecrets`（私有仓库时）、`nodePort` 与 `args` 后直接应用：
+
+```bash
+kubectl apply -f deploy/in-cluster-external-clusters/headlamp-external-clusters.yaml
+```
+
+### 方式 B：Helm 部署 + 页面动态导入外部集群
+
+在 [`values-dynamic-clusters.yaml`](./values-dynamic-clusters.yaml) 中填入你构建的 `image`（及可选 `imagePullSecrets`、`-devops-data-dir` / PVC）后使用内置 Chart [`charts/headlamp`](../../charts/headlamp) 部署：
 
 ```bash
 helm upgrade --install headlamp ./charts/headlamp \
@@ -25,7 +46,7 @@ helm upgrade --install headlamp ./charts/headlamp \
 - `config.dynamicClusterAllowedNetworks`（默认仅允许公网 IP；内网集群需放行对应 CIDR，云元数据网段始终禁止）
 - `config.dynamicClusterAllowedPorts`（默认允许 `443` 和 `6443`）
 
-### 方式 B：Helm 部署 + Secret 统一挂载外部集群 kubeconfig
+### 方式 C：Helm 部署 + Secret 统一挂载外部集群 kubeconfig
 
 如果希望运维统一预置多个外部集群供团队查看，并支持更新 Secret 自动热加载：
 
@@ -52,15 +73,7 @@ helm upgrade --install headlamp ./charts/headlamp \
 
 后续更新 `headlamp-external-kubeconfigs` Secret 时，Headlamp 会自动检测变更并重载集群列表，无需重启 Pod。
 
-### 方式 C：纯 Kubernetes YAML 部署
-
-如果不使用 Helm，直接应用 [`headlamp-external-clusters.yaml`](./headlamp-external-clusters.yaml)：
-
-```bash
-kubectl apply -f deploy/in-cluster-external-clusters/headlamp-external-clusters.yaml
-```
-
-## 二、访问与登录宿主集群
+## 三、访问与登录宿主集群
 
 临时本地访问可通过端口转发（生产环境建议配置 Ingress + HTTPS）：
 
@@ -96,7 +109,7 @@ kubectl -n kube-system get secret headlamp-admin-token -o jsonpath='{.data.token
 
 将输出的永久 Token 粘贴到 Headlamp 登录页即可进入宿主集群。
 
-## 三、在页面导入外部 K8s 集群
+## 四、在页面导入外部 K8s 集群
 
 1. 为目标外部集群准备一份**内联证书与凭证**的 kubeconfig（不可包含本机文件路径或 `exec` 认证插件）：
 
@@ -109,7 +122,7 @@ kubectl --kubeconfig=/path/to/external.kubeconfig config view --flatten --minify
 
 > 提示：外部集群中如未内嵌 Token 或客户端证书，导入后进入该集群时可在 Headlamp 登录页直接填写该外部集群对应的 Bearer Token。
 
-## 四、常见问题排查
+## 五、常见问题排查
 
 | 现象 | 原因与处理 |
 | --- | --- |
