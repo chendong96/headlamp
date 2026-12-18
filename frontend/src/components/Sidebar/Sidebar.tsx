@@ -139,6 +139,7 @@ export function SidebarToggleButton() {
 const DefaultLinkArea = memo((props: { sidebarName: string; isOpen: boolean }) => {
   const { sidebarName, isOpen } = props;
   const { isTemporary } = useSidebarInfo();
+  const isDynamicClusterEnabled = useTypedSelector(state => state.config.isDynamicClusterEnabled);
   const dispatch = useDispatch();
 
   if (sidebarName === DefaultSidebars.HOME) {
@@ -150,7 +151,7 @@ const DefaultLinkArea = memo((props: { sidebarName: string; isOpen: boolean }) =
         flexDirection={isOpen ? 'row' : 'column'}
         p={1}
       >
-        <Box>{isElectron() && <AddClusterButton />}</Box>
+        <Box>{(isElectron() || isDynamicClusterEnabled) && <AddClusterButton />}</Box>
         <Box>
           <SidebarToggleButton />
         </Box>

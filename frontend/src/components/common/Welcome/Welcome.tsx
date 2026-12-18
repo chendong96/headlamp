@@ -35,6 +35,7 @@ import { useClustersConf } from '../../../lib/k8s';
 import { useCluster } from '../../../lib/k8s/api/v1/hooks';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
 import { setAppSettings } from '../../../redux/configSlice';
+import { useTypedSelector } from '../../../redux/hooks';
 import { useSetting } from '../../../settings/useAdminSettings';
 import { Dialog } from '../Dialog';
 
@@ -135,6 +136,7 @@ export default function Welcome() {
   const history = useHistory();
   const dispatch = useDispatch();
   const tutorialTooltips = useSetting<boolean>('tutorialTooltips');
+  const isDynamicClusterEnabled = useTypedSelector(state => state.config.isDynamicClusterEnabled);
   const clusters = useClustersConf();
   // Observes the auth check that AuthRoute in RouteSwitcher runs under the same key, without
   // running it here. It succeeds once the user is signed in, and is cleared on logout.
@@ -183,7 +185,7 @@ export default function Welcome() {
     /** Alternative setups to choose from, shown instead of a single action. */
     choices?: React.ReactNode;
   };
-  if (isElectron()) {
+  if (isElectron() || (isDynamicClusterEnabled && clusterNames !== null && !hasClusters)) {
     quickStart = {
       description: t(
         'Add a cluster to start exploring its workloads, services, and configuration.'

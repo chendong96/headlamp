@@ -39,7 +39,13 @@ export default function RouteSwitcher(props: { requiresToken: () => boolean }) {
   // The NotFoundRoute always has to be evaluated in the last place.
   const routes = useTypedSelector(state => state.routes.routes);
   const routeFilters = useTypedSelector(state => state.routes.routeFilters);
-  const defaultRoutes = Object.values(getDefaultRoutes()).concat(NotFoundRoute);
+  const isDynamicClusterEnabled = useTypedSelector(state => state.config.isDynamicClusterEnabled);
+  const defaultRouteMap = getDefaultRoutes();
+  const dynamicClusterRoutes = new Set([
+    defaultRouteMap.addCluster,
+    defaultRouteMap.loadKubeConfig,
+  ]);
+  const defaultRoutes = Object.values(defaultRouteMap).concat(NotFoundRoute);
   const clusters = useClustersConf();
   const filteredRoutes = Object.values(routes)
     .concat(defaultRoutes)
@@ -48,7 +54,8 @@ export default function RouteSwitcher(props: { requiresToken: () => boolean }) {
         !(
           routeFilters.length > 0 &&
           routeFilters.filter(f => f(route)).length !== routeFilters.length
-        ) && !route.disabled
+        ) &&
+        (!route.disabled || (isDynamicClusterEnabled && dynamicClusterRoutes.has(route)))
     );
 
   return (

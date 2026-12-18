@@ -1,0 +1,54 @@
+# Headlamp Helm values：集群内部署 + 页面动态导入外部 K8s 集群
+# 使用官方 chart（./charts/headlamp）即可，无需修改源码或 chart 默认模板：
+#
+#   helm upgrade --install headlamp ./charts/headlamp \
+#     --namespace kube-system \
+#     -f deploy/in-cluster-external-clusters/values-dynamic-clusters.yaml
+#
+# 说明：
+# - 保留宿主集群（-in-cluster，上下文名 main）
+# - 开启 -enable-dynamic-clusters，允许用户在 Headlamp 原生 UI 中通过
+#   "Add Cluster -> Load from KubeConfig" 上传/粘贴外部集群的 kubeconfig
+# - 外部集群配置以无状态（stateless）方式保存在各用户自己的浏览器中，互不可见
+
+replicaCount: 1
+
+config:
+  # 保留原 K8s 集群内模式
+  inCluster: true
+  inClusterContextName: "main"
+  # 浏览器登录会话有效期：24 小时（86400 秒）
+  sessionTTL: 86400
+
+  # 开启原生 UI 动态导入外部集群能力
+  extraArgs:
+    - "-enable-dynamic-clusters"
+    # 可选：若用户无权 list namespaces，可开启命名空间自动发现（需给 Headlamp SA 授予 list namespaces 权限）
+    # - "-enable-namespace-discovery"
+
+  # 默认安全策略仅允许公网 IP；如果外部集群位于内网，请按实际网段放行。
+  # 注意：云元数据网段（如 169.254.0.0/16、100.100.100.200/32 等）始终禁止访问。
+  # 生产环境建议收敛到外部集群 API Server 所在的精确 CIDR。
+  dynamicClusterAllowedNetworks: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
+  # 默认允许 443 与 6443 端口；若外部集群 API Server 使用其他端口（如 8443、NodePort 等），在此补充。
+  dynamicClusterAllowedPorts: "8443,30000-32767"
+
+# 访问方式：默认 ClusterIP，可按需改为 NodePort 或启用下方 Ingress
+service:
+  type: ClusterIP
+  port: 80
+
+# 如需通过域名暴露服务，取消注释并替换为实际域名与 IngressClass
+# ingress:
+#   enabled: true
+#   ingressClassName: nginx
+#   hosts:
+#     - host: headlamp.example.com
+#       paths:
+#         - path: /
+#           type: Prefix
+#   tls:
+#     - secretName: headlamp-tls
+#       hosts:
+#         - headlamp.example.com

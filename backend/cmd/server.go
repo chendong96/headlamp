@@ -139,6 +139,9 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 		EnableNamespaceDiscovery:     conf.EnableNamespaceDiscovery,
 		NamespaceDiscoveryQPS:        conf.NamespaceDiscoveryQPS,
 		NamespaceDiscoveryTimeout:    conf.NamespaceDiscoveryTimeout,
+		DevOpsConfigPath:             conf.DevOpsConfigPath,
+		DevOpsDataDir:                conf.DevOpsDataDir,
+		DevOpsContextURL:             conf.DevOpsContextURL,
 	}
 }
 

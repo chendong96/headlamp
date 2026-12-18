@@ -1,0 +1,534 @@
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package devops
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const (
+	maxStoredTasks = 100
+	maxLogsPerTask = 2000
+)
+
+type persistedState struct {
+	Registries []RegistryConfig  `json:"registries"`
+	BaseImages []BaseImagePreset `json:"baseImages"`
+}
+
+// ContextBlob is a short-lived build context archive served to a Kaniko Job initContainer.
+type ContextBlob struct {
+	FilePath  string
+	ExpiresAt time.Time
+}
+
+// Service manages DevOps registries, base image presets, build/deploy tasks, and one-time contexts.
+type Service struct {
+	mu sync.RWMutex
+
+	preset   PresetConfig
+	dataDir  string
+	userData persistedState
+
+	tasks     map[string]*TaskRecord
+	taskOrder []string
+
+	contexts map[string]ContextBlob
+}
+
+// NewService initializes a DevOps service with optional operator preset file and user persistence dir.
+func NewService(presetFile, dataDir, contextServerURL string) (*Service, error) {
+	s := &Service{
+		dataDir:  dataDir,
+		tasks:    make(map[string]*TaskRecord),
+		contexts: make(map[string]ContextBlob),
+	}
+
+	if strings.TrimSpace(presetFile) != "" {
+		raw, err := os.ReadFile(presetFile) //nolint:gosec // preset path comes from operator CLI flag
+		if err != nil {
+			return nil, fmt.Errorf("reading devops preset config %q: %w", presetFile, err)
+		}
+
+		if err := json.Unmarshal(raw, &s.preset); err != nil {
+			return nil, fmt.Errorf("parsing devops preset config %q: %w", presetFile, err)
+		}
+
+		for i := range s.preset.Registries {
+			s.preset.Registries[i].ReadOnly = true
+			if s.preset.Registries[i].ID == "" {
+				s.preset.Registries[i].ID = fmt.Sprintf("preset-reg-%d", i+1)
+			}
+			if s.preset.Registries[i].Type == "" {
+				s.preset.Registries[i].Type = RegistryTypeHarbor
+			}
+		}
+
+		for i := range s.preset.BaseImages {
+			s.preset.BaseImages[i].ReadOnly = true
+			if s.preset.BaseImages[i].ID == "" {
+				s.preset.BaseImages[i].ID = fmt.Sprintf("preset-img-%d", i+1)
+			}
+			if s.preset.BaseImages[i].ArtifactType == "" {
+				s.preset.BaseImages[i].ArtifactType = "any"
+			}
+		}
+	}
+
+	if s.preset.DefaultKanikoImage == "" {
+		s.preset.DefaultKanikoImage = DefaultKanikoImage
+	}
+	if s.preset.DefaultHelperImage == "" {
+		s.preset.DefaultHelperImage = DefaultHelperImage
+	}
+	if s.preset.DefaultBuildNamespace == "" {
+		s.preset.DefaultBuildNamespace = DefaultBuildNamespace
+	}
+	if s.preset.MaxUploadMB <= 0 {
+		s.preset.MaxUploadMB = DefaultMaxUploadMB
+	}
+	if strings.TrimSpace(contextServerURL) != "" {
+		s.preset.ContextServerURL = strings.TrimRight(strings.TrimSpace(contextServerURL), "/")
+	}
+
+	if s.dataDir != "" {
+		if err := s.loadUserData(); err != nil {
+			return nil, err
+		}
+	}
+
+	return s, nil
+}
+
+func (s *Service) stateFilePath() string {
+	if s.dataDir == "" {
+		return ""
+	}
+	return filepath.Join(s.dataDir, "devops-state.json")
+}
+
+func (s *Service) loadUserData() error {
+	path := s.stateFilePath()
+	if path == "" {
+		return nil
+	}
+
+	raw, err := os.ReadFile(path) //nolint:gosec // internal persistence path
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("reading devops state: %w", err)
+	}
+
+	var st persistedState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return fmt.Errorf("parsing devops state: %w", err)
+	}
+
+	s.userData = st
+	return nil
+}
+
+func (s *Service) saveUserDataLocked() error {
+	path := s.stateFilePath()
+	if path == "" {
+		return nil
+	}
+
+	if err := os.MkdirAll(s.dataDir, 0o700); err != nil {
+		return fmt.Errorf("creating devops data dir: %w", err)
+	}
+
+	raw, err := json.MarshalIndent(s.userData, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return fmt.Errorf("writing devops state: %w", err)
+	}
+
+	return os.Rename(tmp, path)
+}
+
+// ConfigView returns a redacted view of all registries, presets, and defaults.
+func (s *Service) ConfigView() DevOpsConfigView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	regs := make([]RegistryConfig, 0, len(s.preset.Registries)+len(s.userData.Registries))
+	for _, r := range s.preset.Registries {
+		regs = append(regs, r.Redacted())
+	}
+	for _, r := range s.userData.Registries {
+		regs = append(regs, r.Redacted())
+	}
+
+	imgs := make([]BaseImagePreset, 0, len(s.preset.BaseImages)+len(s.userData.BaseImages))
+	imgs = append(imgs, s.preset.BaseImages...)
+	imgs = append(imgs, s.userData.BaseImages...)
+
+	return DevOpsConfigView{
+		Registries:            regs,
+		BaseImages:            imgs,
+		DefaultKanikoImage:    s.preset.DefaultKanikoImage,
+		DefaultHelperImage:    s.preset.DefaultHelperImage,
+		DefaultBuildNamespace: s.preset.DefaultBuildNamespace,
+		ContextServerURL:      s.preset.ContextServerURL,
+		MaxUploadMB:           s.preset.MaxUploadMB,
+	}
+}
+
+// MaxUploadBytes returns the configured artifact upload size cap in bytes.
+func (s *Service) MaxUploadBytes() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.preset.MaxUploadMB * 1024 * 1024
+}
+
+// GetRegistry returns the full RegistryConfig (including password) by ID.
+func (s *Service) GetRegistry(id string) (RegistryConfig, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	for _, r := range s.preset.Registries {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	for _, r := range s.userData.Registries {
+		if r.ID == id {
+			return r, true
+		}
+	}
+
+	return RegistryConfig{}, false
+}
+
+// FindRegistryByImageHost matches an image reference's registry host to a configured RegistryConfig.
+func (s *Service) FindRegistryByImageHost(imageRef string) (RegistryConfig, bool) {
+	host := extractImageHost(imageRef)
+	if host == "" {
+		return RegistryConfig{}, false
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	for _, r := range s.preset.Registries {
+		if h, err := r.Host(); err == nil && strings.EqualFold(h, host) {
+			return r, true
+		}
+	}
+	for _, r := range s.userData.Registries {
+		if h, err := r.Host(); err == nil && strings.EqualFold(h, host) {
+			return r, true
+		}
+	}
+
+	return RegistryConfig{}, false
+}
+
+// UpsertRegistry creates or updates a user-managed registry entry.
+func (s *Service) UpsertRegistry(reg RegistryConfig) (RegistryConfig, error) {
+	reg.Name = strings.TrimSpace(reg.Name)
+	reg.URL = strings.TrimRight(strings.TrimSpace(reg.URL), "/")
+	if reg.Name == "" {
+		return RegistryConfig{}, errors.New("registry name is required")
+	}
+	if _, err := reg.Host(); err != nil {
+		return RegistryConfig{}, err
+	}
+	if reg.Type != RegistryTypeHarbor && reg.Type != RegistryTypeStandard {
+		reg.Type = RegistryTypeHarbor
+	}
+	reg.ReadOnly = false
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if reg.ID != "" {
+		for _, preset := range s.preset.Registries {
+			if preset.ID == reg.ID {
+				return RegistryConfig{}, errors.New("cannot modify operator preset registry")
+			}
+		}
+
+		for i, existing := range s.userData.Registries {
+			if existing.ID == reg.ID {
+				// Preserve existing password if caller left it empty during an edit.
+				if reg.Password == "" && reg.HasPassword {
+					reg.Password = existing.Password
+				}
+				s.userData.Registries[i] = reg
+				if err := s.saveUserDataLocked(); err != nil {
+					return RegistryConfig{}, err
+				}
+				return reg.Redacted(), nil
+			}
+		}
+	}
+
+	reg.ID = "reg-" + uuid.NewString()[:8]
+	s.userData.Registries = append(s.userData.Registries, reg)
+	if err := s.saveUserDataLocked(); err != nil {
+		return RegistryConfig{}, err
+	}
+
+	return reg.Redacted(), nil
+}
+
+// DeleteRegistry removes a user-managed registry by ID.
+func (s *Service) DeleteRegistry(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, preset := range s.preset.Registries {
+		if preset.ID == id {
+			return errors.New("cannot delete operator preset registry")
+		}
+	}
+
+	for i, existing := range s.userData.Registries {
+		if existing.ID == id {
+			s.userData.Registries = append(s.userData.Registries[:i], s.userData.Registries[i+1:]...)
+			return s.saveUserDataLocked()
+		}
+	}
+
+	return os.ErrNotExist
+}
+
+// AddBaseImage adds a user-managed base image preset.
+func (s *Service) AddBaseImage(img BaseImagePreset) (BaseImagePreset, error) {
+	img.Name = strings.TrimSpace(img.Name)
+	img.Image = strings.TrimSpace(img.Image)
+	if img.Name == "" {
+		return BaseImagePreset{}, errors.New("base image name is required")
+	}
+	if img.Image == "" {
+		return BaseImagePreset{}, errors.New("base image reference is required")
+	}
+	if img.ArtifactType != ArtifactJAR && img.ArtifactType != ArtifactFrontend && img.ArtifactType != "any" {
+		img.ArtifactType = "any"
+	}
+	img.ReadOnly = false
+	img.ID = "img-" + uuid.NewString()[:8]
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.userData.BaseImages = append(s.userData.BaseImages, img)
+	if err := s.saveUserDataLocked(); err != nil {
+		return BaseImagePreset{}, err
+	}
+
+	return img, nil
+}
+
+// DeleteBaseImage removes a user-managed base image preset by ID.
+func (s *Service) DeleteBaseImage(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, preset := range s.preset.BaseImages {
+		if preset.ID == id {
+			return errors.New("cannot delete operator preset base image")
+		}
+	}
+
+	for i, existing := range s.userData.BaseImages {
+		if existing.ID == id {
+			s.userData.BaseImages = append(s.userData.BaseImages[:i], s.userData.BaseImages[i+1:]...)
+			return s.saveUserDataLocked()
+		}
+	}
+
+	return os.ErrNotExist
+}
+
+// CreateTask creates and records a new pending task.
+func (s *Service) CreateTask(req TaskRequest, artifactName, targetImage string) *TaskRecord {
+	now := time.Now().UTC()
+	rec := &TaskRecord{
+		ID:           "task-" + uuid.NewString()[:8],
+		Status:       TaskStatusPending,
+		Step:         "queued",
+		Engine:       req.Engine,
+		Mode:         req.Mode,
+		ArtifactType: req.ArtifactType,
+		ArtifactName: artifactName,
+		BaseImage:    req.BaseImage,
+		TargetImage:  targetImage,
+		Cluster:      req.Deploy.Cluster,
+		Namespace:    req.Deploy.Namespace,
+		AppName:      req.Deploy.AppName,
+		Logs:         []string{},
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.tasks[rec.ID] = rec
+	s.taskOrder = append(s.taskOrder, rec.ID)
+	for len(s.taskOrder) > maxStoredTasks {
+		oldest := s.taskOrder[0]
+		s.taskOrder = s.taskOrder[1:]
+		delete(s.tasks, oldest)
+	}
+
+	return cloneTask(rec)
+}
+
+// AppendLog appends a timestamped log line to a task.
+func (s *Service) AppendLog(taskID, format string, args ...any) {
+	line := fmt.Sprintf("[%s] %s", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	t, ok := s.tasks[taskID]
+	if !ok {
+		return
+	}
+	if len(t.Logs) < maxLogsPerTask {
+		t.Logs = append(t.Logs, line)
+	}
+	t.UpdatedAt = time.Now().UTC()
+}
+
+// UpdateTask applies an atomic update to a task record.
+func (s *Service) UpdateTask(taskID string, fn func(t *TaskRecord)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	t, ok := s.tasks[taskID]
+	if !ok {
+		return
+	}
+	fn(t)
+	t.UpdatedAt = time.Now().UTC()
+}
+
+// GetTask returns a snapshot of a single task.
+func (s *Service) GetTask(taskID string) (*TaskRecord, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	t, ok := s.tasks[taskID]
+	if !ok {
+		return nil, false
+	}
+	return cloneTask(t), true
+}
+
+// ListTasks returns all tasks ordered newest first.
+func (s *Service) ListTasks() []*TaskRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := make([]*TaskRecord, 0, len(s.tasks))
+	for _, t := range s.tasks {
+		out = append(out, cloneTask(t))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out
+}
+
+func cloneTask(t *TaskRecord) *TaskRecord {
+	cp := *t
+	cp.Logs = make([]string, len(t.Logs))
+	copy(cp.Logs, t.Logs)
+	if t.FinishedAt != nil {
+		ft := *t.FinishedAt
+		cp.FinishedAt = &ft
+	}
+	return &cp
+}
+
+// RegisterContext registers a temporary file under a random 256-bit token for Kaniko Job fetch.
+func (s *Service) RegisterContext(filePath string, ttl time.Duration) (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(buf)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.contexts[token] = ContextBlob{
+		FilePath:  filePath,
+		ExpiresAt: time.Now().Add(ttl),
+	}
+	return token, nil
+}
+
+// ResolveContext looks up a non-expired Kaniko build context archive by token.
+func (s *Service) ResolveContext(token string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	blob, ok := s.contexts[token]
+	if !ok || time.Now().After(blob.ExpiresAt) {
+		return "", false
+	}
+	return blob.FilePath, true
+}
+
+// RevokeContext removes a Kaniko context token and its backing file.
+func (s *Service) RevokeContext(token string) {
+	s.mu.Lock()
+	blob, ok := s.contexts[token]
+	delete(s.contexts, token)
+	s.mu.Unlock()
+
+	if ok && blob.FilePath != "" {
+		_ = os.Remove(blob.FilePath)
+	}
+}
+
+// extractImageHost returns the registry host part of an image ref if explicitly present.
+func extractImageHost(ref string) string {
+	ref = strings.TrimSpace(ref)
+	slash := strings.IndexByte(ref, '/')
+	if slash <= 0 {
+		return ""
+	}
+	first := ref[:slash]
+	if strings.Contains(first, ".") || strings.Contains(first, ":") || first == "localhost" {
+		return first
+	}
+	return ""
+}

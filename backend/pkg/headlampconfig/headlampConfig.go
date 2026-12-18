@@ -127,6 +127,9 @@ type HeadlampCFG struct {
 	EnableNamespaceDiscovery     bool
 	NamespaceDiscoveryQPS        float64
 	NamespaceDiscoveryTimeout    time.Duration
+	DevOpsConfigPath             string
+	DevOpsDataDir                string
+	DevOpsContextURL             string
 
 	DiscoverySources map[string]clusterdiscovery.Settings
 }

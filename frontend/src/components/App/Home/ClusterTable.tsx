@@ -380,6 +380,7 @@ export default function ClusterTable({
     : CLUSTER_TABLE_ID;
   const history = useHistory();
   const { t } = useTranslation(['translation']);
+  const isDynamicClusterEnabled = useTypedSelector(state => state.config.isDynamicClusterEnabled);
   const { getLabel } = useMemo(
     () => createClusterPresentation(Object.values(clusters || {}), sourceViews, label => t(label)),
     [clusters, sourceViews, t]
@@ -605,7 +606,7 @@ export default function ClusterTable({
             ? t('No connections are available from this source.')
             : t('Add a cluster to get started.')}
         </Typography>
-        {!source && isElectron() && (
+        {!source && (isElectron() || isDynamicClusterEnabled) && (
           <Button
             variant="contained"
             startIcon={<Icon icon="mdi:plus" />}

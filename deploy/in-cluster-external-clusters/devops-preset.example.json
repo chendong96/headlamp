@@ -1,0 +1,50 @@
+{
+  "defaultKanikoImage": "harbor.internal/kaniko-project/executor:v1.23.2",
+  "defaultHelperImage": "harbor.internal/library/busybox:1.36",
+  "defaultBuildNamespace": "default",
+  "contextServerURL": "http://headlamp.kube-system.svc.cluster.local",
+  "maxUploadMB": 512,
+  "registries": [
+    {
+      "id": "intranet-harbor",
+      "name": "内网 Harbor",
+      "url": "https://harbor.internal",
+      "type": "harbor",
+      "username": "robot$devops",
+      "password": "CHANGE_ME",
+      "plainHTTP": false,
+      "insecureSkipTLS": true
+    }
+  ],
+  "baseImages": [
+    {
+      "id": "jdk17-temurin",
+      "name": "Eclipse Temurin JDK 17 JRE",
+      "image": "harbor.internal/library/eclipse-temurin:17-jre",
+      "artifactType": "jar",
+      "registryId": "intranet-harbor",
+      "defaultPort": 8080,
+      "workDir": "/app",
+      "description": "适用于 Spring Boot 3 / Java 17 服务"
+    },
+    {
+      "id": "jdk8-temurin",
+      "name": "Eclipse Temurin JDK 8 JRE",
+      "image": "harbor.internal/library/eclipse-temurin:8-jre",
+      "artifactType": "jar",
+      "registryId": "intranet-harbor",
+      "defaultPort": 8080,
+      "workDir": "/app",
+      "description": "适用于 Java 8 传统服务"
+    },
+    {
+      "id": "nginx-alpine",
+      "name": "Nginx Alpine",
+      "image": "harbor.internal/library/nginx:alpine",
+      "artifactType": "frontend",
+      "registryId": "intranet-harbor",
+      "defaultPort": 80,
+      "description": "适用于 Vue / React 等前端静态包"
+    }
+  ]
+}

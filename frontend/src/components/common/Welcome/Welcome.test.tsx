@@ -351,6 +351,20 @@ describe('Welcome', () => {
     await waitFor(() => expect(screen.queryByText('Welcome to Headlamp')).not.toBeInTheDocument());
   });
 
+  it('routes to the Add Cluster page on web when dynamic clusters are enabled and none are configured', async () => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    window.history.pushState({}, '', '/advanced-search');
+
+    renderWelcome();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add a cluster' }));
+
+    expect(localStorage.getItem(WELCOME_DISMISSED_STORAGE_KEY)).toBe('true');
+    expect(window.location.pathname).toBe('/add-cluster');
+    await waitFor(() => expect(screen.queryByText('Welcome to Headlamp')).not.toBeInTheDocument());
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: false }));
+  });
+
   it('routes to the cluster list on web when several clusters are configured', () => {
     store.dispatch(
       setConfig({
@@ -390,7 +404,7 @@ describe('Welcome', () => {
   });
 
   it('offers every way to set up clusters on web when none are configured', () => {
-    store.dispatch(setConfig({ clusters: {} }));
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: false }));
 
     renderWelcome();
 

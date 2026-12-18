@@ -14,13 +14,17 @@
  * limitations under the License.
  */
 
+import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createMuiTheme } from '../../lib/themes';
+import { setConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
+import { lightTheme } from './defaultAppThemes';
 
 vi.mock('../../lib/k8s', () => ({
   useCluster: vi.fn(() => null),
@@ -65,6 +69,7 @@ describe('RouteSwitcher', () => {
     vi.mocked(useClustersConf).mockReturnValue({});
     vi.mocked(getCluster).mockReturnValue(null);
     vi.mocked(testAuthWithRetry).mockReset();
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: false }));
     vi.unstubAllEnvs();
     window.history.pushState({}, '', '/');
   });
@@ -208,4 +213,41 @@ describe('RouteSwitcher', () => {
       });
     }
   );
+
+  it('enables add-cluster and load-kube-config routes on web when dynamic clusters are enabled', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const theme = createMuiTheme(lightTheme);
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+
+    const { unmount } = render(
+      <Provider store={store}>
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider theme={theme}>
+            <MemoryRouter initialEntries={['/add-cluster']}>
+              <RouteSwitcher requiresToken={() => false} />
+            </MemoryRouter>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </Provider>
+    );
+
+    expect(await screen.findByRole('button', { name: 'Load from KubeConfig' })).toBeInTheDocument();
+    unmount();
+
+    render(
+      <Provider store={store}>
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider theme={theme}>
+            <MemoryRouter initialEntries={['/load-kube-config']}>
+              <RouteSwitcher requiresToken={() => false} />
+            </MemoryRouter>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </Provider>
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'Load from KubeConfig' })
+    ).toBeInTheDocument();
+  });
 });

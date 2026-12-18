@@ -33,6 +33,7 @@ import { getRecentClusters, setRecentCluster } from '../../../helpers/recentClus
 import { formatClusterPathParam, getClusterPrefixedPath } from '../../../lib/cluster';
 import { Cluster } from '../../../lib/k8s/cluster';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
+import { useTypedSelector } from '../../../redux/hooks';
 import { MULTI_HOME_ENABLED } from './config';
 import SquareButton from './SquareButton';
 const ToggleButton = styled(MuiToggledButton)({
@@ -79,6 +80,7 @@ export interface RecentClustersProps {
 export default function RecentClusters(props: RecentClustersProps) {
   const { clusters, sourceViews: sources = EMPTY_SOURCE_VIEWS } = props;
   const history = useHistory();
+  const isDynamicClusterEnabled = useTypedSelector(state => state.config.isDynamicClusterEnabled);
   const focusedRef = React.useCallback((node: HTMLButtonElement | null) => {
     if (node !== null) {
       node.focus();
@@ -195,7 +197,7 @@ export default function RecentClusters(props: RecentClustersProps) {
           </Grid>
         </Grid>
       )}
-      {isElectron() && (
+      {(isElectron() || isDynamicClusterEnabled) && (
         <Grid item>
           <SquareButton
             onClick={() => {

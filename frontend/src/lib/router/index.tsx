@@ -52,6 +52,7 @@ import ResourceClaimTemplateDetails from '../../components/device/ResourceClaimT
 import ResourceClaimTemplateList from '../../components/device/ResourceClaimTemplateList';
 import ResourceSliceDetails from '../../components/device/ResourceSliceDetails';
 import ResourceSliceList from '../../components/device/ResourceSliceList';
+import DevOpsPage from '../../components/devops/DevOpsPage';
 import EndpointDetails from '../../components/endpoints/Details';
 import EndpointList from '../../components/endpoints/List';
 import EndpointSliceDetails from '../../components/endpointSlices/Details';
@@ -1130,6 +1131,25 @@ const defaultRoutes: { [routeName: string]: Route } = {
         <NotificationList />
       </PageGrid>
     ),
+  },
+  homeDevops: {
+    path: '/devops',
+    exact: true,
+    useClusterURL: false,
+    name: 'DevOps',
+    sidebar: {
+      item: 'homeDevops',
+      sidebar: DefaultSidebars.HOME,
+    },
+    noAuthRequired: true,
+    component: () => <DevOpsPage />,
+  },
+  devops: {
+    path: '/devops',
+    exact: true,
+    name: 'DevOps',
+    sidebar: 'devops',
+    component: () => <DevOpsPage />,
   },
   settings: {
     path: '/settings/general',

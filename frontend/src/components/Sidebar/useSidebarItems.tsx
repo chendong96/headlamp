@@ -194,6 +194,12 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
         divider: !shouldShowHomeItem,
       },
       {
+        name: 'homeDevops',
+        icon: 'mdi:rocket-launch-outline',
+        label: 'DevOps',
+        url: '/devops',
+      },
+      {
         name: 'notifications',
         icon: 'mdi:bell',
         label: t('translation|Notifications'),
@@ -299,6 +305,11 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
             label: t('glossary|Leader Worker Sets'),
           },
         ],
+      },
+      {
+        name: 'devops',
+        icon: 'mdi:rocket-launch-outline',
+        label: 'DevOps',
       },
       {
         name: 'storage',

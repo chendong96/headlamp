@@ -55,6 +55,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	cfg "github.com/kubernetes-sigs/headlamp/backend/pkg/config"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/devops"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/helm"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
@@ -95,6 +96,7 @@ type HeadlampConfig struct {
 	compiledProxyURLs []glob.Glob
 	oidcStateReader   io.Reader
 	helmHandler       *helm.Handler
+	devopsService     *devops.Service
 	// activeDrains holds the cache keys of the drains that are running, so that a node is drained
 	// by one goroutine at a time.
 	activeDrains sync.Map
@@ -1474,6 +1476,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	}
 
 	config.addClusterSetupRoute(r)
+	config.addDevOpsRoutes(r)
 
 	var (
 		oauthRequestMap = make(map[string]*OauthConfig)

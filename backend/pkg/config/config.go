@@ -168,6 +168,10 @@ type Config struct {
 	SamplingRate       *float64 `koanf:"sampling-rate"`
 	// Admin settings
 	SettingsPath string `koanf:"settings"`
+	// DevOps image build & release settings
+	DevOpsConfigPath string `koanf:"devops-config"`
+	DevOpsDataDir    string `koanf:"devops-data-dir"`
+	DevOpsContextURL string `koanf:"devops-context-url"`
 	// TLS config
 	TLSCertPath string `koanf:"tls-cert-path"`
 	TLSKeyPath  string `koanf:"tls-key-path"`
@@ -916,6 +920,9 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 		"Path to the service account token. "+
 			"Only used when --unsafe-use-service-account-token is set and in-cluster")
 	f.String("settings", "", "Path to admin settings JSON file")
+	f.String("devops-config", "", "Path to DevOps preset JSON file (registries, base images, Kaniko defaults)")
+	f.String("devops-data-dir", "", "Directory to persist user-configured DevOps registries and base images")
+	f.String("devops-context-url", "", "Internal Headlamp base URL reachable by Kaniko build pods for large contexts")
 }
 
 func addOIDCFlags(f *flag.FlagSet) {
