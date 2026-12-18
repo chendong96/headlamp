@@ -54,10 +54,21 @@ func (c *HeadlampConfig) initDevOpsService() *devops.Service {
 		dataDir = filepath.Join(os.TempDir(), "headlamp-devops")
 	}
 
-	svc, err := devops.NewService(c.DevOpsConfigPath, dataDir, c.DevOpsContextURL)
+	svc, err := devops.NewServiceWithOptions(devops.ServiceOptions{
+		PresetFile:         c.DevOpsConfigPath,
+		DataDir:            dataDir,
+		ContextServerURL:   c.DevOpsContextURL,
+		DefaultKanikoImage: c.DevOpsKanikoImage,
+		DefaultHelperImage: c.DevOpsHelperImage,
+	})
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "initializing devops service; falling back to empty defaults")
-		svc, _ = devops.NewService("", dataDir, c.DevOpsContextURL)
+		svc, _ = devops.NewServiceWithOptions(devops.ServiceOptions{
+			DataDir:            dataDir,
+			ContextServerURL:   c.DevOpsContextURL,
+			DefaultKanikoImage: c.DevOpsKanikoImage,
+			DefaultHelperImage: c.DevOpsHelperImage,
+		})
 	}
 
 	c.devopsService = svc
@@ -81,6 +92,7 @@ func (c *HeadlampConfig) addDevOpsRoutes(r *mux.Router) {
 	}).Methods("GET")
 
 	r.Handle("/devops/config", protect(http.HandlerFunc(c.handleDevOpsGetConfig))).Methods("GET")
+	r.Handle("/devops/settings", protect(http.HandlerFunc(c.handleDevOpsUpdateSettings))).Methods("PUT")
 	r.Handle("/devops/registries", protect(http.HandlerFunc(c.handleDevOpsUpsertRegistry))).Methods("POST")
 	r.Handle("/devops/registries/{id}", protect(http.HandlerFunc(c.handleDevOpsUpsertRegistry))).Methods("PUT")
 	r.Handle("/devops/registries/{id}", protect(http.HandlerFunc(c.handleDevOpsDeleteRegistry))).Methods("DELETE")
@@ -124,6 +136,22 @@ func writeDevOpsError(w http.ResponseWriter, status int, msg string) {
 
 func (c *HeadlampConfig) handleDevOpsGetConfig(w http.ResponseWriter, _ *http.Request) {
 	writeDevOpsJSON(w, http.StatusOK, c.initDevOpsService().ConfigView())
+}
+
+func (c *HeadlampConfig) handleDevOpsUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var settings devops.DevOpsSettings
+	if err := decodeRequestBody(w, r, &settings); err != nil {
+		writeDecodeError(w, err, "Invalid DevOps settings JSON")
+		return
+	}
+
+	view, err := c.initDevOpsService().UpdateSettings(settings)
+	if err != nil {
+		writeDevOpsError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	writeDevOpsJSON(w, http.StatusOK, view)
 }
 
 func (c *HeadlampConfig) handleDevOpsUpsertRegistry(w http.ResponseWriter, r *http.Request) {
@@ -472,6 +500,13 @@ func (c *HeadlampConfig) handleDevOpsCreateTask(w http.ResponseWriter, r *http.R
 	if err := taskReq.Validate(); err != nil {
 		writeDevOpsError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+
+	if taskReq.Engine == devops.EngineKaniko {
+		if devops.NormalizeImageRef(taskReq.Build.KanikoImage) == "" && svc.ConfigView().DefaultKanikoImage == "" {
+			writeDevOpsError(w, http.StatusBadRequest, "未配置内网 Kaniko Executor 镜像，请先在「仓库与基础镜像 → Kaniko 构建默认设置」中配置，或在构建表单中填写")
+			return
+		}
 	}
 
 	// Resolve target registry.

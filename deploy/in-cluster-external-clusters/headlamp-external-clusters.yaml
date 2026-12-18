@@ -87,10 +87,13 @@ spec:
             - "-dynamic-cluster-allowed-networks=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
             # 放行 443/6443 以外的外部集群 API Server 端口
             - "-dynamic-cluster-allowed-ports=8443,30000-32767"
-            # DevOps 页面配置的仓库与基础镜像持久化目录（挂载下方 PVC 后 Pod 重启不丢失）
+            # DevOps 页面配置的仓库、基础镜像、Kaniko 默认设置与构建记录持久化目录（挂载下方 PVC 后 Pod 重启不丢失）
             - "-devops-data-dir=/headlamp/devops-data"
             # 集群内 Kaniko 大包拉取地址（可选；不填也会自动通过 K8s API 流式上传）
             - "-devops-context-url=http://headlamp.kube-system.svc.cluster.local"
+            # 可选：通过启动参数固定内网 Kaniko Executor 与大包辅助镜像（即使不挂载 PVC，Pod 重启后也会自动填充）
+            # - "-devops-kaniko-image=<registry>/<project>/executor:v1.23.2"
+            # - "-devops-helper-image="
             # 可选：挂载预置 DevOps 配置 Secret（参考 devops-preset.example.json）
             # - "-devops-config=/headlamp/devops-config/preset.json"
             # 可选：挂载运维预置的外部 kubeconfig Secret

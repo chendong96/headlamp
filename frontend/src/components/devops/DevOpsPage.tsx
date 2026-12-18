@@ -148,6 +148,7 @@ export default function DevOpsPage() {
                 clusterNames={clusterNames}
                 defaultCluster={currentCluster}
                 onGoToRegistries={() => setTab(2)}
+                onConfigUpdated={loadConfig}
                 onTaskCreated={handleTaskCreated}
               />
             )}

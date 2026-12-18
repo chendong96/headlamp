@@ -142,6 +142,8 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 		DevOpsConfigPath:             conf.DevOpsConfigPath,
 		DevOpsDataDir:                conf.DevOpsDataDir,
 		DevOpsContextURL:             conf.DevOpsContextURL,
+		DevOpsKanikoImage:            conf.DevOpsKanikoImage,
+		DevOpsHelperImage:            conf.DevOpsHelperImage,
 	}
 }
 

@@ -56,8 +56,36 @@ describe('DevOpsPage', () => {
         },
       ],
       defaultKanikoImage: 'harbor.internal/kaniko/executor:v1.23.2',
-      defaultHelperImage: 'harbor.internal/library/busybox:1.36',
+      defaultHelperImage: '',
       defaultBuildNamespace: 'default',
+      defaultBuildServiceAccount: '',
+      maxUploadMB: 512,
+    });
+    vi.spyOn(devopsApi, 'updateDevOpsSettings').mockResolvedValue({
+      registries: [
+        {
+          id: 'reg-1',
+          name: '内网 Harbor',
+          url: 'https://harbor.internal',
+          type: 'harbor',
+          username: 'admin',
+          hasPassword: true,
+        },
+      ],
+      baseImages: [
+        {
+          id: 'img-1',
+          name: 'Temurin JDK 17',
+          image: 'harbor.internal/library/eclipse-temurin:17-jre',
+          artifactType: 'jar',
+          defaultPort: 8080,
+          readOnly: true,
+        },
+      ],
+      defaultKanikoImage: 'harbor.internal/kaniko/executor:v1.23.2',
+      defaultHelperImage: '',
+      defaultBuildNamespace: 'default',
+      defaultBuildServiceAccount: '',
       maxUploadMB: 512,
     });
     vi.spyOn(devopsApi, 'listTasks').mockResolvedValue([]);
@@ -89,13 +117,57 @@ describe('DevOpsPage', () => {
     // Switch to Kaniko engine.
     fireEvent.click(screen.getByRole('button', { name: 'K8s Kaniko Job（支持 RUN）' }));
     expect(screen.getByText('K8s Kaniko Job 构建配置')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存为默认配置' })).toBeInTheDocument();
 
     // Switch to Registry & Base Images tab.
     fireEvent.click(screen.getByRole('tab', { name: '仓库与基础镜像' }));
     await waitFor(() => {
       expect(screen.getByText('私有镜像仓库（Harbor / Registry v2）')).toBeInTheDocument();
       expect(screen.getByText('Temurin JDK 17')).toBeInTheDocument();
+      expect(screen.getByText('Kaniko 构建默认设置')).toBeInTheDocument();
     });
+
+    // Save Kaniko default settings from Registry tab.
+    fireEvent.click(screen.getByRole('button', { name: '保存默认设置' }));
+    await waitFor(() => {
+      expect(devopsApi.updateDevOpsSettings).toHaveBeenCalledWith({
+        defaultKanikoImage: 'harbor.internal/kaniko/executor:v1.23.2',
+        defaultHelperImage: '',
+        defaultBuildNamespace: 'default',
+        defaultBuildServiceAccount: '',
+        contextServerURL: '',
+      });
+    });
+  });
+
+  it('warns when Kaniko default image is empty', async () => {
+    vi.spyOn(devopsApi, 'getDevOpsConfig').mockResolvedValue({
+      registries: [
+        {
+          id: 'reg-1',
+          name: '内网 Harbor',
+          url: 'https://harbor.internal',
+          type: 'harbor',
+        },
+      ],
+      baseImages: [],
+      defaultKanikoImage: '',
+      defaultHelperImage: '',
+      defaultBuildNamespace: 'default',
+      maxUploadMB: 512,
+    });
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme(lightTheme)}>
+          <DevOpsPage />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(await screen.findByText('DevOps 镜像构建与发版')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'K8s Kaniko Job（支持 RUN）' }));
+    expect(screen.getByRole('button', { name: '去配置默认镜像' })).toBeInTheDocument();
   });
 
   it('handles tasks with null or empty logs without crashing', async () => {

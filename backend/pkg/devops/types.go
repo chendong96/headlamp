@@ -63,10 +63,12 @@ const (
 
 	// DefaultMaxUploadMB is the default maximum artifact upload size in MiB.
 	DefaultMaxUploadMB = 512
-	// DefaultKanikoImage is the default Kaniko executor reference (override with private registry mirror).
-	DefaultKanikoImage = "gcr.io/kaniko-project/executor:v1.23.2"
-	// DefaultHelperImage is used by Kaniko initContainers to fetch large build contexts in-cluster.
-	DefaultHelperImage = "busybox:1.36"
+	// DefaultKanikoImage is intentionally empty so air-gapped environments never
+	// accidentally attempt to pull a public Kaniko executor image.
+	DefaultKanikoImage = ""
+	// DefaultHelperImage is intentionally empty so Kaniko large-context uploads
+	// reuse the selected intranet base image unless overridden.
+	DefaultHelperImage = ""
 	// DefaultBuildNamespace is the default namespace for Kaniko build Jobs.
 	DefaultBuildNamespace = "default"
 )
@@ -140,26 +142,37 @@ type BaseImagePreset struct {
 	ReadOnly     bool   `json:"readOnly,omitempty"`
 }
 
+// DevOpsSettings stores user-configurable Kaniko build defaults persisted in devops-state.json.
+type DevOpsSettings struct {
+	DefaultKanikoImage         string `json:"defaultKanikoImage,omitempty"`
+	DefaultHelperImage         string `json:"defaultHelperImage,omitempty"`
+	DefaultBuildNamespace      string `json:"defaultBuildNamespace,omitempty"`
+	DefaultBuildServiceAccount string `json:"defaultBuildServiceAccount,omitempty"`
+	ContextServerURL           string `json:"contextServerURL,omitempty"`
+}
+
 // PresetConfig is the optional operator-supplied JSON file loaded via -devops-config.
 type PresetConfig struct {
-	Registries            []RegistryConfig  `json:"registries,omitempty"`
-	BaseImages            []BaseImagePreset `json:"baseImages,omitempty"`
-	DefaultKanikoImage    string            `json:"defaultKanikoImage,omitempty"`
-	DefaultHelperImage    string            `json:"defaultHelperImage,omitempty"`
-	DefaultBuildNamespace string            `json:"defaultBuildNamespace,omitempty"`
-	ContextServerURL      string            `json:"contextServerURL,omitempty"`
-	MaxUploadMB           int64             `json:"maxUploadMB,omitempty"`
+	Registries                 []RegistryConfig  `json:"registries,omitempty"`
+	BaseImages                 []BaseImagePreset `json:"baseImages,omitempty"`
+	DefaultKanikoImage         string            `json:"defaultKanikoImage,omitempty"`
+	DefaultHelperImage         string            `json:"defaultHelperImage,omitempty"`
+	DefaultBuildNamespace      string            `json:"defaultBuildNamespace,omitempty"`
+	DefaultBuildServiceAccount string            `json:"defaultBuildServiceAccount,omitempty"`
+	ContextServerURL           string            `json:"contextServerURL,omitempty"`
+	MaxUploadMB                int64             `json:"maxUploadMB,omitempty"`
 }
 
 // DevOpsConfigView is returned to the frontend from GET /devops/config.
 type DevOpsConfigView struct {
-	Registries            []RegistryConfig  `json:"registries"`
-	BaseImages            []BaseImagePreset `json:"baseImages"`
-	DefaultKanikoImage    string            `json:"defaultKanikoImage"`
-	DefaultHelperImage    string            `json:"defaultHelperImage"`
-	DefaultBuildNamespace string            `json:"defaultBuildNamespace"`
-	ContextServerURL      string            `json:"contextServerURL,omitempty"`
-	MaxUploadMB           int64             `json:"maxUploadMB"`
+	Registries                 []RegistryConfig  `json:"registries"`
+	BaseImages                 []BaseImagePreset `json:"baseImages"`
+	DefaultKanikoImage         string            `json:"defaultKanikoImage"`
+	DefaultHelperImage         string            `json:"defaultHelperImage"`
+	DefaultBuildNamespace      string            `json:"defaultBuildNamespace"`
+	DefaultBuildServiceAccount string            `json:"defaultBuildServiceAccount,omitempty"`
+	ContextServerURL           string            `json:"contextServerURL,omitempty"`
+	MaxUploadMB                int64             `json:"maxUploadMB"`
 }
 
 // EnvVar represents a container environment variable.

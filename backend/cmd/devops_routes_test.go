@@ -53,7 +53,31 @@ func TestDevOpsRoutes_ConfigAndRegistryCRUD(t *testing.T) {
 	var view devops.DevOpsConfigView
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
 	require.Empty(t, view.Registries)
-	require.NotEmpty(t, view.DefaultKanikoImage)
+	require.Empty(t, view.DefaultKanikoImage)
+	require.Empty(t, view.DefaultHelperImage)
+
+	// PUT /devops/settings
+	settingsBody, err := json.Marshal(devops.DevOpsSettings{
+		DefaultKanikoImage:         "10.0.0.10:5000/cicd/executor:v1.23.2",
+		DefaultHelperImage:         "",
+		DefaultBuildNamespace:      "cicd",
+		DefaultBuildServiceAccount: "kaniko-builder",
+		ContextServerURL:           "http://headlamp.kube-system.svc:80",
+	})
+	require.NoError(t, err)
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/devops/settings", bytes.NewReader(settingsBody))
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var updatedView devops.DevOpsConfigView
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &updatedView))
+	require.Equal(t, "10.0.0.10:5000/cicd/executor:v1.23.2", updatedView.DefaultKanikoImage)
+	require.Empty(t, updatedView.DefaultHelperImage)
+	require.Equal(t, "cicd", updatedView.DefaultBuildNamespace)
+	require.Equal(t, "kaniko-builder", updatedView.DefaultBuildServiceAccount)
+	require.Equal(t, "http://headlamp.kube-system.svc:80", updatedView.ContextServerURL)
 
 	// POST /devops/registries
 	body, err := json.Marshal(devops.RegistryConfig{

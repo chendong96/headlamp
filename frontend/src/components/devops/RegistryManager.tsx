@@ -16,6 +16,7 @@
 
 import { Icon } from '@iconify/react';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -43,7 +44,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import PasswordForm from '../common/PasswordForm';
 import {
   addBaseImage,
@@ -57,6 +58,7 @@ import {
   RegistryConfig,
   RegistryType,
   testRegistry,
+  updateDevOpsSettings,
   upsertRegistry,
 } from './devopsApi';
 
@@ -105,6 +107,36 @@ export default function RegistryManager({ config, onRefresh }: RegistryManagerPr
   const [selectedRepo, setSelectedRepo] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [loadingTags, setLoadingTags] = useState(false);
+
+  const [defaultKanikoImage, setDefaultKanikoImage] = useState(config.defaultKanikoImage || '');
+  const [defaultHelperImage, setDefaultHelperImage] = useState(config.defaultHelperImage || '');
+  const [defaultBuildNamespace, setDefaultBuildNamespace] = useState(
+    config.defaultBuildNamespace || 'default'
+  );
+  const [defaultBuildServiceAccount, setDefaultBuildServiceAccount] = useState(
+    config.defaultBuildServiceAccount || ''
+  );
+  const [contextServerURL, setContextServerURL] = useState(config.contextServerURL || '');
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    setDefaultKanikoImage(config.defaultKanikoImage || '');
+    setDefaultHelperImage(config.defaultHelperImage || '');
+    setDefaultBuildNamespace(config.defaultBuildNamespace || 'default');
+    setDefaultBuildServiceAccount(config.defaultBuildServiceAccount || '');
+    setContextServerURL(config.contextServerURL || '');
+  }, [
+    config.defaultKanikoImage,
+    config.defaultHelperImage,
+    config.defaultBuildNamespace,
+    config.defaultBuildServiceAccount,
+    config.contextServerURL,
+  ]);
+
+  const presetImageOptions = useMemo(
+    () => Array.from(new Set(config.baseImages.map(b => b.image).filter(Boolean))),
+    [config.baseImages]
+  );
 
   const activeBrowseReg = config.registries.find(r => r.id === browseRegId) || config.registries[0];
 
@@ -243,6 +275,26 @@ export default function RegistryManager({ config, onRefresh }: RegistryManagerPr
       await onRefresh();
     } catch (err) {
       setNotice({ severity: 'error', text: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const handleSaveKanikoSettings = async () => {
+    setSavingSettings(true);
+    setNotice(null);
+    try {
+      await updateDevOpsSettings({
+        defaultKanikoImage: defaultKanikoImage.trim(),
+        defaultHelperImage: defaultHelperImage.trim(),
+        defaultBuildNamespace: defaultBuildNamespace.trim() || 'default',
+        defaultBuildServiceAccount: defaultBuildServiceAccount.trim(),
+        contextServerURL: contextServerURL.trim(),
+      });
+      await onRefresh();
+      setNotice({ severity: 'success', text: 'Kaniko 构建默认设置已保存' });
+    } catch (err) {
+      setNotice({ severity: 'error', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -439,6 +491,97 @@ export default function RegistryManager({ config, onRefresh }: RegistryManagerPr
               </TableBody>
             </Table>
           )}
+        </CardContent>
+      </Card>
+
+      <Card variant="outlined">
+        <CardContent>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
+            <Box>
+              <Typography variant="h6">Kaniko 构建默认设置</Typography>
+              <Typography variant="body2" color="text.secondary">
+                配置内网 Kaniko Executor 与大包辅助镜像默认值，保存后新建任务将自动填充。
+                大包辅助镜像留空时将自动复用当前任务的基础镜像，不会尝试拉取公网镜像。
+              </Typography>
+            </Box>
+            <Button
+              variant="contained"
+              disabled={savingSettings}
+              startIcon={
+                savingSettings ? <CircularProgress size={16} /> : <Icon icon="mdi:content-save" />
+              }
+              onClick={handleSaveKanikoSettings}
+            >
+              {savingSettings ? '保存中...' : '保存默认设置'}
+            </Button>
+          </Stack>
+
+          <Grid container spacing={2}>
+            <Grid item xs={12} md={6}>
+              <Autocomplete
+                freeSolo
+                size="small"
+                options={presetImageOptions}
+                value={defaultKanikoImage}
+                inputValue={defaultKanikoImage}
+                onChange={(_, val) => setDefaultKanikoImage(typeof val === 'string' ? val : '')}
+                onInputChange={(_, val) => setDefaultKanikoImage(val)}
+                renderInput={params => (
+                  <TextField
+                    {...params}
+                    label="默认内网 Kaniko Executor 镜像"
+                    placeholder="例如：harbor.internal/cicd/executor:v1.23.2"
+                  />
+                )}
+              />
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <Autocomplete
+                freeSolo
+                size="small"
+                options={presetImageOptions}
+                value={defaultHelperImage}
+                inputValue={defaultHelperImage}
+                onChange={(_, val) => setDefaultHelperImage(typeof val === 'string' ? val : '')}
+                onInputChange={(_, val) => setDefaultHelperImage(val)}
+                renderInput={params => (
+                  <TextField
+                    {...params}
+                    label="默认大包辅助镜像（可选，留空自动复用基础镜像）"
+                    placeholder="留空自动复用基础镜像；或选择/填写内网 busybox 镜像"
+                  />
+                )}
+              />
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <TextField
+                fullWidth
+                size="small"
+                label="默认构建 Namespace"
+                value={defaultBuildNamespace}
+                onChange={e => setDefaultBuildNamespace(e.target.value)}
+              />
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <TextField
+                fullWidth
+                size="small"
+                label="默认构建 ServiceAccount（可选）"
+                value={defaultBuildServiceAccount}
+                onChange={e => setDefaultBuildServiceAccount(e.target.value)}
+              />
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <TextField
+                fullWidth
+                size="small"
+                label="默认集群内 Headlamp Context URL（可选）"
+                placeholder="留空即可；或填 http://headlamp.kube-system.svc.cluster.local"
+                value={contextServerURL}
+                onChange={e => setContextServerURL(e.target.value)}
+              />
+            </Grid>
+          </Grid>
         </CardContent>
       </Card>
 

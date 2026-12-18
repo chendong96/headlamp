@@ -630,3 +630,75 @@ func TestService_PresetAndUserPersistence(t *testing.T) {
 	require.Equal(t, "interrupted", reloadedRunning.Step)
 	require.NotNil(t, reloadedRunning.FinishedAt)
 }
+
+func TestService_KanikoSettingsDefaultsAndPersistence(t *testing.T) {
+	// Fresh service has no public Kaniko/Helper defaults.
+	freshDir := t.TempDir()
+	freshSvc, err := NewService("", freshDir, "")
+	require.NoError(t, err)
+	freshView := freshSvc.ConfigView()
+	require.Empty(t, freshView.DefaultKanikoImage)
+	require.Empty(t, freshView.DefaultHelperImage)
+	require.Equal(t, DefaultBuildNamespace, freshView.DefaultBuildNamespace)
+
+	// BuildAndPushKaniko must fail clearly when no Kaniko image is configured.
+	cs := fake.NewSimpleClientset()
+	reg := RegistryConfig{ID: "r1", Name: "harbor", URL: "http://harbor.local:5000", PlainHTTP: true}
+	_, err = BuildAndPushKaniko(context.Background(), freshSvc, cs, nil, &reg, reg, TaskRequest{
+		Engine:           EngineKaniko,
+		Mode:             ModeBuildOnly,
+		ArtifactType:     ArtifactJAR,
+		TargetRegistryID: reg.ID,
+		BaseImage:        "harbor.local:5000/library/temurin:17-jre",
+		TargetRepository: "apps/demo",
+		TargetTag:        "v1",
+		Build:            BuildOptions{BuildCluster: "main"},
+	}, "task-empty-kaniko", "", "tiny.jar", func(string, ...any) {})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Kaniko Executor")
+
+	// CLI flags override preset defaults.
+	dir := t.TempDir()
+	presetFile := filepath.Join(dir, "preset.json")
+	require.NoError(t, os.WriteFile(presetFile, []byte(`{
+		"defaultKanikoImage": "harbor.local/preset/executor:v1.23.2",
+		"defaultHelperImage": "harbor.local/preset/busybox:latest"
+	}`), 0o600))
+
+	dataDir := filepath.Join(dir, "data")
+	opts := ServiceOptions{
+		PresetFile:         presetFile,
+		DataDir:            dataDir,
+		DefaultKanikoImage: "docker pull harbor.local/cli/executor:v1.23.2",
+		DefaultHelperImage: "harbor.local/cli/busybox:1.36",
+	}
+	svc, err := NewServiceWithOptions(opts)
+	require.NoError(t, err)
+	v := svc.ConfigView()
+	require.Equal(t, "harbor.local/cli/executor:v1.23.2", v.DefaultKanikoImage)
+	require.Equal(t, "harbor.local/cli/busybox:1.36", v.DefaultHelperImage)
+
+	// User-saved settings override CLI flags and persist across restarts (including clearing helper image).
+	updated, err := svc.UpdateSettings(DevOpsSettings{
+		DefaultKanikoImage:         "docker pull harbor.local/ui/executor:v1.24.0",
+		DefaultHelperImage:         "",
+		DefaultBuildNamespace:      "cicd",
+		DefaultBuildServiceAccount: "kaniko-sa",
+		ContextServerURL:           "http://headlamp.kube-system.svc:80",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "harbor.local/ui/executor:v1.24.0", updated.DefaultKanikoImage)
+	require.Empty(t, updated.DefaultHelperImage)
+	require.Equal(t, "cicd", updated.DefaultBuildNamespace)
+	require.Equal(t, "kaniko-sa", updated.DefaultBuildServiceAccount)
+	require.Equal(t, "http://headlamp.kube-system.svc:80", updated.ContextServerURL)
+
+	reloaded, err := NewServiceWithOptions(opts)
+	require.NoError(t, err)
+	rv := reloaded.ConfigView()
+	require.Equal(t, "harbor.local/ui/executor:v1.24.0", rv.DefaultKanikoImage)
+	require.Empty(t, rv.DefaultHelperImage)
+	require.Equal(t, "cicd", rv.DefaultBuildNamespace)
+	require.Equal(t, "kaniko-sa", rv.DefaultBuildServiceAccount)
+	require.Equal(t, "http://headlamp.kube-system.svc:80", rv.ContextServerURL)
+}

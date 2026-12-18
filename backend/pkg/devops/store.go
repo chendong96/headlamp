@@ -38,8 +38,19 @@ const (
 )
 
 type persistedState struct {
-	Registries []RegistryConfig  `json:"registries"`
-	BaseImages []BaseImagePreset `json:"baseImages"`
+	Registries  []RegistryConfig  `json:"registries"`
+	BaseImages  []BaseImagePreset `json:"baseImages"`
+	Settings    DevOpsSettings    `json:"settings,omitempty"`
+	HasSettings bool              `json:"hasSettings,omitempty"`
+}
+
+// ServiceOptions configures operator-supplied defaults for NewServiceWithOptions.
+type ServiceOptions struct {
+	PresetFile         string
+	DataDir            string
+	ContextServerURL   string
+	DefaultKanikoImage string
+	DefaultHelperImage string
 }
 
 // ContextBlob is a short-lived build context archive served to a Kaniko Job initContainer.
@@ -65,20 +76,29 @@ type Service struct {
 
 // NewService initializes a DevOps service with optional operator preset file and user persistence dir.
 func NewService(presetFile, dataDir, contextServerURL string) (*Service, error) {
+	return NewServiceWithOptions(ServiceOptions{
+		PresetFile:       presetFile,
+		DataDir:          dataDir,
+		ContextServerURL: contextServerURL,
+	})
+}
+
+// NewServiceWithOptions initializes a DevOps service with operator preset file, CLI defaults, and persistence dir.
+func NewServiceWithOptions(opts ServiceOptions) (*Service, error) {
 	s := &Service{
-		dataDir:  dataDir,
+		dataDir:  opts.DataDir,
 		tasks:    make(map[string]*TaskRecord),
 		contexts: make(map[string]ContextBlob),
 	}
 
-	if strings.TrimSpace(presetFile) != "" {
-		raw, err := os.ReadFile(presetFile) //nolint:gosec // preset path comes from operator CLI flag
+	if strings.TrimSpace(opts.PresetFile) != "" {
+		raw, err := os.ReadFile(opts.PresetFile) //nolint:gosec // preset path comes from operator CLI flag
 		if err != nil {
-			return nil, fmt.Errorf("reading devops preset config %q: %w", presetFile, err)
+			return nil, fmt.Errorf("reading devops preset config %q: %w", opts.PresetFile, err)
 		}
 
 		if err := json.Unmarshal(raw, &s.preset); err != nil {
-			return nil, fmt.Errorf("parsing devops preset config %q: %w", presetFile, err)
+			return nil, fmt.Errorf("parsing devops preset config %q: %w", opts.PresetFile, err)
 		}
 
 		for i := range s.preset.Registries {
@@ -102,11 +122,15 @@ func NewService(presetFile, dataDir, contextServerURL string) (*Service, error) 
 		}
 	}
 
-	if s.preset.DefaultKanikoImage == "" {
-		s.preset.DefaultKanikoImage = DefaultKanikoImage
+	if kaniko := NormalizeImageRef(opts.DefaultKanikoImage); kaniko != "" {
+		s.preset.DefaultKanikoImage = kaniko
+	} else {
+		s.preset.DefaultKanikoImage = NormalizeImageRef(s.preset.DefaultKanikoImage)
 	}
-	if s.preset.DefaultHelperImage == "" {
-		s.preset.DefaultHelperImage = DefaultHelperImage
+	if helper := NormalizeImageRef(opts.DefaultHelperImage); helper != "" {
+		s.preset.DefaultHelperImage = helper
+	} else {
+		s.preset.DefaultHelperImage = NormalizeImageRef(s.preset.DefaultHelperImage)
 	}
 	if s.preset.DefaultBuildNamespace == "" {
 		s.preset.DefaultBuildNamespace = DefaultBuildNamespace
@@ -114,8 +138,8 @@ func NewService(presetFile, dataDir, contextServerURL string) (*Service, error) 
 	if s.preset.MaxUploadMB <= 0 {
 		s.preset.MaxUploadMB = DefaultMaxUploadMB
 	}
-	if strings.TrimSpace(contextServerURL) != "" {
-		s.preset.ContextServerURL = strings.TrimRight(strings.TrimSpace(contextServerURL), "/")
+	if strings.TrimSpace(opts.ContextServerURL) != "" {
+		s.preset.ContextServerURL = strings.TrimRight(strings.TrimSpace(opts.ContextServerURL), "/")
 	}
 
 	if s.dataDir != "" {
@@ -298,15 +322,59 @@ func (s *Service) ConfigView() DevOpsConfigView {
 	imgs = append(imgs, s.preset.BaseImages...)
 	imgs = append(imgs, s.userData.BaseImages...)
 
-	return DevOpsConfigView{
-		Registries:            regs,
-		BaseImages:            imgs,
-		DefaultKanikoImage:    s.preset.DefaultKanikoImage,
-		DefaultHelperImage:    s.preset.DefaultHelperImage,
-		DefaultBuildNamespace: s.preset.DefaultBuildNamespace,
-		ContextServerURL:      s.preset.ContextServerURL,
-		MaxUploadMB:           s.preset.MaxUploadMB,
+	defaultKanikoImage := s.preset.DefaultKanikoImage
+	defaultHelperImage := s.preset.DefaultHelperImage
+	defaultBuildNamespace := s.preset.DefaultBuildNamespace
+	defaultBuildServiceAccount := s.preset.DefaultBuildServiceAccount
+	contextServerURL := s.preset.ContextServerURL
+
+	if s.userData.HasSettings {
+		if s.userData.Settings.DefaultKanikoImage != "" {
+			defaultKanikoImage = s.userData.Settings.DefaultKanikoImage
+		}
+		// Helper image may intentionally be saved as empty string (auto-reuse BaseImage).
+		defaultHelperImage = s.userData.Settings.DefaultHelperImage
+		if s.userData.Settings.DefaultBuildNamespace != "" {
+			defaultBuildNamespace = s.userData.Settings.DefaultBuildNamespace
+		}
+		defaultBuildServiceAccount = s.userData.Settings.DefaultBuildServiceAccount
+		if s.userData.Settings.ContextServerURL != "" {
+			contextServerURL = s.userData.Settings.ContextServerURL
+		}
 	}
+
+	return DevOpsConfigView{
+		Registries:                 regs,
+		BaseImages:                 imgs,
+		DefaultKanikoImage:         defaultKanikoImage,
+		DefaultHelperImage:         defaultHelperImage,
+		DefaultBuildNamespace:      defaultBuildNamespace,
+		DefaultBuildServiceAccount: defaultBuildServiceAccount,
+		ContextServerURL:           contextServerURL,
+		MaxUploadMB:                s.preset.MaxUploadMB,
+	}
+}
+
+// UpdateSettings persists user-configured Kaniko build defaults into devops-state.json.
+func (s *Service) UpdateSettings(settings DevOpsSettings) (DevOpsConfigView, error) {
+	cleaned := DevOpsSettings{
+		DefaultKanikoImage:         NormalizeImageRef(settings.DefaultKanikoImage),
+		DefaultHelperImage:         NormalizeImageRef(settings.DefaultHelperImage),
+		DefaultBuildNamespace:      strings.TrimSpace(settings.DefaultBuildNamespace),
+		DefaultBuildServiceAccount: strings.TrimSpace(settings.DefaultBuildServiceAccount),
+		ContextServerURL:           strings.TrimRight(strings.TrimSpace(settings.ContextServerURL), "/"),
+	}
+
+	s.mu.Lock()
+	s.userData.Settings = cleaned
+	s.userData.HasSettings = true
+	err := s.saveUserDataLocked()
+	s.mu.Unlock()
+	if err != nil {
+		return DevOpsConfigView{}, err
+	}
+
+	return s.ConfigView(), nil
 }
 
 // MaxUploadBytes returns the configured artifact upload size cap in bytes.

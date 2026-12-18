@@ -70,7 +70,7 @@ to use a non-default kubeconfig file or multiple files.
 - **Web 端动态导入外部集群**：开启 `-enable-dynamic-clusters` 后，首页与侧边栏直接提供原生 **Add Cluster → Load from KubeConfig** 入口；同时支持通过 Secret 挂载外部 kubeconfig（`-kubeconfig`）热加载。
 - **DevOps 镜像构建与发版**（入口位于首页侧边栏，以及集群视图侧边栏 **Workloads** 与 **存储** 之间）：
   - 支持上传 Java `.jar`、前端压缩包（`.zip` / `.tar.gz` / `.tgz`，自动识别 `dist/` 并可选注入 SPA `nginx.conf`）或自定义 `Dockerfile`。
-  - **双构建引擎**：支持 **纯 Go OCI 引擎**（免 Docker Daemon、免特权容器、秒级直推私有仓库）与 **K8s Kaniko Job 引擎**（支持任意 `RUN` 指令，大包自动走 K8s API 流式上传或 `-devops-context-url` 拉取）。
+  - **双构建引擎**：支持 **纯 Go OCI 引擎**（免 Docker Daemon、免特权容器、秒级直推私有仓库）与 **K8s Kaniko Job 引擎**（支持任意 `RUN` 指令，大包自动走 K8s API 流式上传或 `-devops-context-url` 拉取；无公网默认镜像，支持在页面「仓库与基础镜像 → Kaniko 构建默认设置」保存默认内网镜像，或通过 `-devops-kaniko-image` / `-devops-helper-image` 固定默认值）。
   - **私有仓库与基础镜像管理**：支持页面管理 Harbor / Docker Registry v2（HTTP、跳过自签 TLS、自定义 CA）、在线选择已有 Project / 镜像 / Tag，也支持通过 `-devops-config` 预置只读默认配置。
   - **两种执行模式**：支持「仅构建推送镜像」或「推送后直接新建/滚动更新 K8s Deployment 与可选 Service（ClusterIP / NodePort）」，并自动创建/更新 `ImagePullSecret`。
 
@@ -116,7 +116,7 @@ kubectl -n kube-system create secret docker-registry harbor-regcred \
    - **`image`**：改为第 2 步推送的镜像地址 `<registry>/<project>/headlamp:v1.0.0`
    - **`imagePullSecrets`**：若仓库需要认证，取消 `harbor-regcred` 注释
    - **`Service`**：默认 `NodePort`（`30080`），可按需改端口或改 `ClusterIP` 配合 Ingress
-   - **`args`**：已内置 `-in-cluster`、`-session-ttl=86400`（24 小时会话）、`-enable-dynamic-clusters`、内网网段/端口白名单、`-devops-data-dir=/headlamp/devops-data` 与 `-devops-context-url`，按需收敛网段或增减参数
+   - **`args`**：已内置 `-in-cluster`、`-session-ttl=86400`（24 小时会话）、`-enable-dynamic-clusters`、内网网段/端口白名单、`-devops-data-dir=/headlamp/devops-data` 与 `-devops-context-url`；如不挂 PVC 又希望固化内网 Kaniko 镜像，可取消 `-devops-kaniko-image` 注释并填入私有仓库地址
 
 3. **（推荐）配置 PVC 持久化 DevOps 配置与构建发版记录**（不挂 PVC 也能运行，但 Pod 重建后页面上手动配的 Harbor 与历史构建记录会丢失）：
 
@@ -255,7 +255,7 @@ npm start
 #### 权限与数据存储说明
 
 - **RBAC 权限**：Headlamp Pod 自身无需绑定 `cluster-admin`；所有集群操作、DevOps Kaniko 构建与 Deployment/Service 发版均使用当前登录用户的 K8s Token / kubeconfig 权限执行。
-- **数据存储**：平台不依赖外部数据库。页面配置的仓库与基础镜像保存在 `-devops-data-dir/devops-state.json`，构建与发版记录及日志保存在 `-devops-data-dir/devops-tasks.json`（保留最近 100 条；重启时未完成的任务自动标记为中断）。挂载 PVC 到 `-devops-data-dir` 后，Pod 重启或升级均不丢失配置与历史记录；误删 PVC 不会影响已推送的 Harbor 镜像与已部署的 K8s 工作负载。
+- **数据存储**：平台不依赖外部数据库。页面配置的仓库、基础镜像与 Kaniko 默认设置保存在 `-devops-data-dir/devops-state.json`，构建与发版记录及日志保存在 `-devops-data-dir/devops-tasks.json`（保留最近 100 条；重启时未完成的任务自动标记为中断）。挂载 PVC 到 `-devops-data-dir` 后，Pod 重启或升级均不丢失配置与历史记录；误删 PVC 不会影响已推送的 Harbor 镜像与已部署的 K8s 工作负载。
 
 ### Access and permissions
 

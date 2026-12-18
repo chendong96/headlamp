@@ -130,6 +130,8 @@ type HeadlampCFG struct {
 	DevOpsConfigPath             string
 	DevOpsDataDir                string
 	DevOpsContextURL             string
+	DevOpsKanikoImage            string
+	DevOpsHelperImage            string
 
 	DiscoverySources map[string]clusterdiscovery.Settings
 }

@@ -56,8 +56,17 @@ export interface DevOpsConfigView {
   defaultKanikoImage: string;
   defaultHelperImage: string;
   defaultBuildNamespace: string;
+  defaultBuildServiceAccount?: string;
   contextServerURL?: string;
   maxUploadMB: number;
+}
+
+export interface DevOpsSettingsPayload {
+  defaultKanikoImage: string;
+  defaultHelperImage: string;
+  defaultBuildNamespace: string;
+  defaultBuildServiceAccount: string;
+  contextServerURL: string;
 }
 
 export interface EnvVarItem {
@@ -193,6 +202,21 @@ export async function getDevOpsConfig(): Promise<DevOpsConfigView> {
   const res = await fetch(apiUrl('/devops/config'), {
     credentials: 'include',
     headers: getHeadlampAPIHeaders(),
+  });
+  return parseResponse<DevOpsConfigView>(res);
+}
+
+export async function updateDevOpsSettings(
+  settings: DevOpsSettingsPayload
+): Promise<DevOpsConfigView> {
+  const res = await fetch(apiUrl('/devops/settings'), {
+    method: 'PUT',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getHeadlampAPIHeaders(),
+    },
+    body: JSON.stringify(settings),
   });
   return parseResponse<DevOpsConfigView>(res);
 }

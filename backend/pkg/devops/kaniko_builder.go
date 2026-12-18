@@ -87,10 +87,17 @@ func BuildAndPushKaniko(
 	if kanikoImage == "" {
 		kanikoImage = cfgView.DefaultKanikoImage
 	}
+	if kanikoImage == "" {
+		return nil, errors.New("未配置内网 Kaniko Executor 镜像，请先在「仓库与基础镜像 → Kaniko 构建默认设置」中配置，或在构建表单中填写")
+	}
 	helperImage := pickHelperImage(req, cfgView)
 	buildNS := strings.TrimSpace(req.Build.BuildNamespace)
 	if buildNS == "" {
 		buildNS = cfgView.DefaultBuildNamespace
+	}
+	buildSA := strings.TrimSpace(req.Build.BuildServiceAccount)
+	if buildSA == "" {
+		buildSA = cfgView.DefaultBuildServiceAccount
 	}
 
 	// Build context archive (Dockerfile + artifact files).
@@ -194,6 +201,9 @@ func BuildAndPushKaniko(
 		contextToken = token
 		defer svc.RevokeContext(contextToken)
 
+		if helperImage == "" {
+			return nil, errors.New("大包构建上下文超过 700 KiB，请配置基础镜像或内网大包辅助镜像（如 Harbor 中的 busybox）")
+		}
 		contextURL := fmt.Sprintf("%s/devops/contexts/%s", contextServerURL, contextToken)
 		initContainers = append(initContainers, corev1.Container{
 			Name:    "fetch-context",
@@ -210,6 +220,9 @@ func BuildAndPushKaniko(
 	} else {
 		if restConfig == nil {
 			return nil, errors.New("无法获取集群 REST 配置，不能通过 K8s API 流式上传大构建上下文")
+		}
+		if helperImage == "" {
+			return nil, errors.New("大包构建上下文超过 700 KiB，请配置基础镜像或内网大包辅助镜像（如 Harbor 中的 busybox）")
 		}
 		useExecStream = true
 		initContainers = append(initContainers, corev1.Container{
@@ -309,7 +322,7 @@ func BuildAndPushKaniko(
 					},
 				},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: strings.TrimSpace(req.Build.BuildServiceAccount),
+					ServiceAccountName: buildSA,
 					ImagePullSecrets:   []corev1.LocalObjectReference{{Name: authSecretName}},
 					RestartPolicy:      corev1.RestartPolicyNever,
 					InitContainers:     initContainers,
@@ -361,20 +374,16 @@ func resolveContextServerURL(req TaskRequest, cfgView DevOpsConfigView) string {
 }
 
 // pickHelperImage selects an intranet-reachable image with sh + tar for the
-// context-delivery initContainer. If the caller kept the public default
-// "busybox:1.36", prefer the already-reachable BaseImage in air-gapped networks.
+// context-delivery initContainer. When left empty, it automatically reuses the
+// task's BaseImage so air-gapped clusters never pull public Docker Hub images.
 func pickHelperImage(req TaskRequest, cfgView DevOpsConfigView) string {
-	explicit := NormalizeImageRef(req.Build.HelperImage)
-	if explicit != "" && explicit != DefaultHelperImage {
+	if explicit := NormalizeImageRef(req.Build.HelperImage); explicit != "" {
 		return explicit
 	}
-	if cfgView.DefaultHelperImage != "" && cfgView.DefaultHelperImage != DefaultHelperImage {
+	if cfgView.DefaultHelperImage != "" {
 		return cfgView.DefaultHelperImage
 	}
-	if base := NormalizeImageRef(req.BaseImage); base != "" {
-		return base
-	}
-	return DefaultHelperImage
+	return NormalizeImageRef(req.BaseImage)
 }
 
 func uploadContextToInitContainer(

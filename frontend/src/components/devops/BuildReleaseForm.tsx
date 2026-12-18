@@ -16,6 +16,7 @@
 
 import { Icon } from '@iconify/react';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -56,6 +57,7 @@ import {
   previewDockerfile,
   TaskRecord,
   TaskRequestPayload,
+  updateDevOpsSettings,
 } from './devopsApi';
 
 interface BuildReleaseFormProps {
@@ -63,6 +65,7 @@ interface BuildReleaseFormProps {
   clusterNames: string[];
   defaultCluster?: string | null;
   onGoToRegistries: () => void;
+  onConfigUpdated?: () => Promise<void>;
   onTaskCreated: (task: TaskRecord) => void;
 }
 
@@ -74,6 +77,7 @@ export default function BuildReleaseForm({
   clusterNames,
   defaultCluster,
   onGoToRegistries,
+  onConfigUpdated,
   onTaskCreated,
 }: BuildReleaseFormProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -116,13 +120,17 @@ export default function BuildReleaseForm({
   const [targetArch, setTargetArch] = useState('amd64');
 
   // Kaniko options
-  const [kanikoImage, setKanikoImage] = useState(config.defaultKanikoImage);
-  const [helperImage, setHelperImage] = useState(config.defaultHelperImage);
+  const [kanikoImage, setKanikoImage] = useState(config.defaultKanikoImage || '');
+  const [helperImage, setHelperImage] = useState(config.defaultHelperImage || '');
   const [buildCluster, setBuildCluster] = useState(defaultCluster || clusterNames[0] || '');
   const [buildNamespace, setBuildNamespace] = useState(config.defaultBuildNamespace || 'default');
-  const [buildServiceAccount, setBuildServiceAccount] = useState('');
+  const [buildServiceAccount, setBuildServiceAccount] = useState(
+    config.defaultBuildServiceAccount || ''
+  );
   const [contextServerURL, setContextServerURL] = useState(config.contextServerURL || '');
   const [customDockerfile, setCustomDockerfile] = useState('');
+  const [savingKanikoDefaults, setSavingKanikoDefaults] = useState(false);
+  const [kanikoSavedNotice, setKanikoSavedNotice] = useState<string | null>(null);
 
   // Deploy options
   const [deployCluster, setDeployCluster] = useState(defaultCluster || clusterNames[0] || '');
@@ -156,6 +164,20 @@ export default function BuildReleaseForm({
       setSourceRegistryId(config.registries[0].id);
     }
   }, [config.registries, sourceRegistryId, targetRegistryId]);
+
+  useEffect(() => {
+    setKanikoImage(config.defaultKanikoImage || '');
+    setHelperImage(config.defaultHelperImage || '');
+    setBuildNamespace(config.defaultBuildNamespace || 'default');
+    setBuildServiceAccount(config.defaultBuildServiceAccount || '');
+    setContextServerURL(config.contextServerURL || '');
+  }, [
+    config.defaultKanikoImage,
+    config.defaultHelperImage,
+    config.defaultBuildNamespace,
+    config.defaultBuildServiceAccount,
+    config.contextServerURL,
+  ]);
 
   useEffect(() => {
     if (!deployCluster && (defaultCluster || clusterNames.length > 0)) {
@@ -276,6 +298,11 @@ export default function BuildReleaseForm({
     [config.baseImages, artifactType]
   );
 
+  const presetImageOptions = useMemo(
+    () => Array.from(new Set(config.baseImages.map(b => b.image).filter(Boolean))),
+    [config.baseImages]
+  );
+
   const selectedTargetRegistry = config.registries.find(r => r.id === targetRegistryId);
   const cleanProject = targetProject.trim().replace(/^\/+|\/+$/g, '');
   const cleanImageName = targetImageName.trim().replace(/^\/+|\/+$/g, '');
@@ -390,6 +417,29 @@ export default function BuildReleaseForm({
     }
   };
 
+  const handleSaveKanikoDefaults = async () => {
+    setSavingKanikoDefaults(true);
+    setKanikoSavedNotice(null);
+    setError(null);
+    try {
+      await updateDevOpsSettings({
+        defaultKanikoImage: kanikoImage.trim(),
+        defaultHelperImage: helperImage.trim(),
+        defaultBuildNamespace: buildNamespace.trim() || 'default',
+        defaultBuildServiceAccount: buildServiceAccount.trim(),
+        contextServerURL: contextServerURL.trim(),
+      });
+      if (onConfigUpdated) {
+        await onConfigUpdated();
+      }
+      setKanikoSavedNotice('已保存为默认配置，后续打开页面将自动填充');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingKanikoDefaults(false);
+    }
+  };
+
   const handleSubmit = async () => {
     setError(null);
     if (artifactType !== 'custom' && !file) {
@@ -398,6 +448,12 @@ export default function BuildReleaseForm({
     }
     if (!targetRegistryId) {
       setError('请先在「仓库与基础镜像」中配置目标私有镜像仓库');
+      return;
+    }
+    if (engine === 'kaniko' && !kanikoImage.trim()) {
+      setError(
+        '未配置内网 Kaniko Executor 镜像，请填写私有仓库中的 Kaniko 镜像地址，或在「仓库与基础镜像 → Kaniko 构建默认设置」中保存默认值'
+      );
       return;
     }
 
@@ -981,7 +1037,43 @@ export default function BuildReleaseForm({
           {engine === 'kaniko' && (
             <Stack spacing={2} mt={2}>
               <Divider />
-              <Typography variant="subtitle2">K8s Kaniko Job 构建配置</Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center">
+                <Typography variant="subtitle2">K8s Kaniko Job 构建配置</Typography>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={savingKanikoDefaults}
+                  startIcon={
+                    savingKanikoDefaults ? (
+                      <CircularProgress size={14} />
+                    ) : (
+                      <Icon icon="mdi:content-save-outline" />
+                    )
+                  }
+                  onClick={handleSaveKanikoDefaults}
+                >
+                  {savingKanikoDefaults ? '保存中...' : '保存为默认配置'}
+                </Button>
+              </Stack>
+              {kanikoSavedNotice && (
+                <Alert severity="success" onClose={() => setKanikoSavedNotice(null)}>
+                  {kanikoSavedNotice}
+                </Alert>
+              )}
+              {!kanikoImage.trim() && (
+                <Alert
+                  severity="warning"
+                  action={
+                    <Button color="inherit" size="small" onClick={onGoToRegistries}>
+                      去配置默认镜像
+                    </Button>
+                  }
+                >
+                  未配置内网 Kaniko Executor
+                  镜像。为避免内网环境尝试拉取公网镜像，请填写私有仓库中的 Kaniko
+                  镜像地址（填完后可点击右侧「保存为默认配置」持久化）。
+                </Alert>
+              )}
               <Grid container spacing={2}>
                 <Grid item xs={12} md={4}>
                   <FormControl fullWidth size="small" required>
@@ -1018,21 +1110,40 @@ export default function BuildReleaseForm({
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
+                  <Autocomplete
+                    freeSolo
                     size="small"
-                    label="内网 Kaniko Executor 镜像"
+                    options={presetImageOptions}
                     value={kanikoImage}
-                    onChange={e => setKanikoImage(e.target.value)}
+                    inputValue={kanikoImage}
+                    onChange={(_, val) => setKanikoImage(typeof val === 'string' ? val : '')}
+                    onInputChange={(_, val) => setKanikoImage(val)}
+                    renderInput={params => (
+                      <TextField
+                        {...params}
+                        required
+                        label="内网 Kaniko Executor 镜像"
+                        placeholder="例如：harbor.internal/cicd/executor:v1.23.2"
+                      />
+                    )}
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
+                  <Autocomplete
+                    freeSolo
                     size="small"
-                    label="大包辅助镜像（可选，留空自动复用基础镜像）"
+                    options={presetImageOptions}
                     value={helperImage}
-                    onChange={e => setHelperImage(e.target.value)}
+                    inputValue={helperImage}
+                    onChange={(_, val) => setHelperImage(typeof val === 'string' ? val : '')}
+                    onInputChange={(_, val) => setHelperImage(val)}
+                    renderInput={params => (
+                      <TextField
+                        {...params}
+                        label="大包辅助镜像（可选，留空自动复用基础镜像）"
+                        placeholder="留空自动复用基础镜像"
+                      />
+                    )}
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
