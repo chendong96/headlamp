@@ -1288,6 +1288,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			http.Redirect(w, r, logoutURL.String(), http.StatusFound)
 		}).Methods(http.MethodGet)
 
+	config.addDevOpsRoutes(r)
 	config.handleClusterRequests(r)
 
 	externalProxyHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1476,7 +1477,6 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	}
 
 	config.addClusterSetupRoute(r)
-	config.addDevOpsRoutes(r)
 
 	var (
 		oauthRequestMap = make(map[string]*OauthConfig)

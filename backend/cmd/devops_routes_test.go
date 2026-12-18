@@ -24,9 +24,12 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/devops"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestDevOpsRoutes_ConfigAndRegistryCRUD(t *testing.T) {
@@ -99,4 +102,54 @@ func TestDevOpsRoutes_ConfigAndRegistryCRUD(t *testing.T) {
 	req = httptest.NewRequest(http.MethodDelete, "/devops/registries/"+created.ID, nil)
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestDevOpsRoutes_ClusterScopedCookieAuth(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:   "main",
+		Source: kubeconfig.InCluster,
+		Cluster: &api.Cluster{
+			Server: "https://127.0.0.1:6443",
+		},
+		AuthInfo:    &api.AuthInfo{},
+		KubeContext: &api.Context{Cluster: "main", AuthInfo: "main"},
+	}))
+
+	cfg := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				UseInCluster:    true,
+				KubeConfigStore: store,
+				DevOpsDataDir:   t.TempDir(),
+			},
+		},
+	}
+
+	router := mux.NewRouter()
+	cfg.addDevOpsRoutes(router)
+	cfg.handleClusterRequests(router)
+
+	// Generate an auth cookie the same way Headlamp does for in-cluster login.
+	cookieRec := httptest.NewRecorder()
+	cookieReq := httptest.NewRequest(http.MethodPost, "/clusters/main/set-token", nil)
+	require.NoError(t, auth.SetTokenCookie(cookieRec, cookieReq, "main", "my-sa-token", "", 3600))
+	cookies := cookieRec.Result().Cookies()
+	require.NotEmpty(t, cookies)
+	require.Equal(t, "/clusters/main", cookies[0].Path)
+
+	// Verify devopsClusterClient extracts the cookie token on /clusters/main/devops/tasks.
+	taskReq := httptest.NewRequest(http.MethodPost, "/clusters/main/devops/tasks", nil)
+	for _, ck := range cookies {
+		taskReq.AddCookie(ck)
+	}
+	_, restCfg, err := cfg.devopsClusterClient(taskReq, "main")
+	require.NoError(t, err)
+	require.Equal(t, "my-sa-token", restCfg.BearerToken)
+
+	// Verify /clusters/main/devops/tasks matches the DevOps handler before the cluster API catch-all.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, taskReq)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "解析上传表单失败")
 }

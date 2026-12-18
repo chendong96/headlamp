@@ -329,8 +329,12 @@ export async function createTask(
       ? payload.build.buildCluster
       : undefined;
 
+  const endpoint = clusterForHeaders
+    ? `/clusters/${encodeURIComponent(clusterForHeaders)}/devops/tasks`
+    : '/devops/tasks';
+
   const headers = await buildClusterHeaders(clusterForHeaders);
-  const res = await fetch(apiUrl('/devops/tasks'), {
+  const res = await fetch(apiUrl(endpoint), {
     method: 'POST',
     credentials: 'include',
     headers,
@@ -342,7 +346,7 @@ export async function createTask(
 export async function listClusterNamespaces(clusterName: string): Promise<string[]> {
   const headers = await buildClusterHeaders(clusterName);
   const res = await fetch(
-    apiUrl(`/devops/clusters/${encodeURIComponent(clusterName)}/namespaces`),
+    apiUrl(`/clusters/${encodeURIComponent(clusterName)}/devops/namespaces`),
     {
       credentials: 'include',
       headers,
@@ -359,7 +363,7 @@ export async function listNamespaceDeployments(
   const headers = await buildClusterHeaders(clusterName);
   const res = await fetch(
     apiUrl(
-      `/devops/clusters/${encodeURIComponent(clusterName)}/namespaces/${encodeURIComponent(
+      `/clusters/${encodeURIComponent(clusterName)}/devops/namespaces/${encodeURIComponent(
         namespace
       )}/deployments`
     ),

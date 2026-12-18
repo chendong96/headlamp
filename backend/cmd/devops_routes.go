@@ -96,6 +96,16 @@ func (c *HeadlampConfig) addDevOpsRoutes(r *mux.Router) {
 	r.Handle("/devops/tasks", protect(http.HandlerFunc(c.handleDevOpsCreateTask))).Methods("POST")
 	r.Handle("/devops/tasks/{id}", protect(http.HandlerFunc(c.handleDevOpsGetTask))).Methods("GET")
 
+	// Cluster-scoped DevOps routes live under /clusters/{clusterName}/ so browsers
+	// automatically attach the Path=/clusters/<clusterName> HttpOnly auth cookie in in-cluster mode.
+	r.Handle("/clusters/{clusterName}/devops/tasks",
+		protect(http.HandlerFunc(c.handleDevOpsCreateTask))).Methods("POST")
+	r.Handle("/clusters/{clusterName}/devops/namespaces",
+		protect(http.HandlerFunc(c.handleDevOpsListNamespaces))).Methods("GET")
+	r.Handle("/clusters/{clusterName}/devops/namespaces/{namespace}/deployments",
+		protect(http.HandlerFunc(c.handleDevOpsListDeployments))).Methods("GET")
+
+	// Backwards-compatible aliases.
 	r.Handle("/devops/clusters/{clusterName}/namespaces",
 		protect(http.HandlerFunc(c.handleDevOpsListNamespaces))).Methods("GET")
 	r.Handle("/devops/clusters/{clusterName}/namespaces/{namespace}/deployments",
